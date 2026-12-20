@@ -1,0 +1,36 @@
+{
+  "repo": "owner/project",
+  "base": "main",
+  "remote": "origin",
+  "label": "agent-ready",
+  "forge": "github",
+  "maxWorkers": 10,
+  "maxRepairs": 2,
+  "pollSeconds": 60,
+  "timeoutSeconds": 1800,
+  "agent": {
+    "driver": "codex",
+    "command": ["codex"]
+  },
+  "checks": [
+    {
+      "name": "安装依赖",
+      "kind": "setup",
+      "command": ["npm", "ci"]
+    },
+    {
+      "name": "类型检查",
+      "command": ["npm", "run", "typecheck"]
+    },
+    {
+      "name": "单元测试",
+      "command": ["npm", "test"],
+      "incompleteExitCodes": [78]
+    }
+  ],
+  "verifySkill": ".agents/skills/verify-project/SKILL.md",
+  "featureMap": "docs/FEATURE_MAP.md",
+  "verificationPaths": ["tests/acceptance"],
+  "remoteChecks": true,
+  "requiredContexts": []
+}

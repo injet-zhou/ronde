@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <title>Ronde · 全局工作台</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/workspace.css" />
+    <link rel="stylesheet" href="/inspector.css" />
+    <link rel="stylesheet" href="/global.css" />
+    <script type="module" src="/global.js"></script>
+  </head>
+  <body class="global">
+    <a class="skip" href="#dashboard">跳到主要内容</a>
+    <header>
+      <div class="frame">
+        <a href="/" class="brand"><img src="/mark.svg" alt="" width="31" height="31" />Ronde</a>
+        <span class="separator"></span><b>全局工作台</b>
+        <span id="mode"></span>
+        <span id="clock"></span>
+        <button class="square" id="refresh" aria-label="刷新本地状态" title="刷新本地状态">
+          <i data-icon="refresh"></i>
+        </button>
+        <button class="secondary" id="register"><i data-icon="plus"></i>接入仓库</button>
+      </div>
+    </header>
+    <main class="frame" id="dashboard" tabindex="-1">
+      <div id="failure" role="alert" hidden></div>
+      <div class="heading">
+        <h1>仓库总览</h1>
+        <span id="capacity"></span>
+      </div>
+      <section id="numbers" aria-label="全局统计"></section>
+      <p id="example" hidden></p>
+      <section aria-label="仓库列表">
+        <div class="heading">
+          <h2>已接入仓库 <span id="count"></span></h2>
+          <div id="dispatch" hidden>
+            <span id="selection"></span>
+            <select aria-label="调度操作" id="action">
+              <option value="sync">同步仓库</option>
+              <option value="plan">仅做规划</option>
+              <option value="run">执行一轮</option>
+              <option value="watch">持续调度</option>
+              <option value="doctor">环境自检</option>
+              <option value="stop">停止调度</option>
+            </select>
+            <button id="schedule" class="primary" aria-label="调度所选仓库" disabled>
+              <i data-icon="play"></i>调度
+            </button>
+          </div>
+        </div>
+        <div id="repositories"><p role="status">正在读取仓库…</p></div>
+      </section>
+      <section aria-label="跨仓库任务" id="work" hidden>
+        <div class="heading">
+          <h2>跨仓库任务 <span id="total"></span></h2>
+          <div class="find">
+            <select id="subset" aria-label="筛选任务">
+              <option value="all">全部状态</option>
+              <option value="attention">需关注</option>
+              <option value="running">运行中</option>
+              <option value="queued">排队中</option>
+              <option value="ready">待合并</option>
+              <option value="done">已合并</option>
+              <option value="mcp">已配置 MCP</option>
+            </select>
+            <label
+              ><i data-icon="search"></i
+              ><input
+                type="search"
+                id="query"
+                aria-label="搜索仓库或任务"
+                placeholder="搜索仓库、编号或标题"
+                autocomplete="off"
+            /></label>
+          </div>
+        </div>
+        <div id="task-list"></div>
+        <button id="more" class="secondary" hidden>显示更多</button>
+      </section>
+    </main>
+    <dialog id="modal" aria-labelledby="modal-title"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

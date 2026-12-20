@@ -1,0 +1,255 @@
+import type { Manifest } from "./evidence.ts";
+import type { Trial } from "./metrics.ts";
+import { Schema as S } from "effect";
+import { join } from "node:path";
+import type { Project } from "./config.ts";
+import { disabled, type McpGrant } from "./mcp-policy.ts";
+import type { Call, SessionPolicy } from "./mcp-session.ts";
+import type { Assessment, Brief, Reframed, Review, Verification, Maintenance } from "./protocol.ts";
+
+export const issueNumber = S.Int.check(S.isGreaterThan(0));
+export const issueSchema = S.Struct({
+  number: issueNumber,
+  title: S.String,
+  body: S.String,
+  state: S.Literals(["open", "closed"]),
+  labels: S.Array(S.String),
+  dependencies: S.Array(issueNumber),
+  blockers: S.optionalKey(S.Array(S.String)),
+});
+export type Issue = typeof issueSchema.Type;
+export const pullSchema = S.Struct({
+  number: issueNumber,
+  issue: issueNumber,
+  branch: S.String,
+  base: S.String,
+  head: S.String,
+  state: S.Literals(["open", "closed", "merged"]),
+  draft: S.Boolean,
+  url: S.String,
+  body: S.String,
+  mergedAt: S.NullOr(S.String),
+});
+export type Pull = typeof pullSchema.Type;
+export type SyncHealth = {
+  lastSuccessAt: string | null;
+  failedSince: string | null;
+};
+export type KnownDependencies = {
+  trackedPulls: ReadonlyMap<number, { branch: string; number: number | null }>;
+  unpublishedSince: ReadonlyMap<number, string>;
+  confirmed: ReadonlyMap<number, number[]>;
+  merged: ReadonlySet<number>;
+};
+export interface Snapshot {
+  issues: ReadonlyMap<number, Issue>;
+  pulls: ReadonlyArray<Pull>;
+  merged?: ReadonlySet<number>;
+  issueErrors?: ReadonlyMap<number, string>;
+  pullErrors?: ReadonlyMap<number, string>;
+}
+export interface Binding {
+  version: number;
+  base: string;
+  head: string;
+}
+export type Verdict = "passed" | "failed" | "incomplete";
+export type CheckItem = {
+  name: string;
+  command: readonly string[];
+  code: number | null;
+  dir: string;
+  output: string;
+  evidence: Manifest;
+  status: Verdict;
+};
+export type CheckReport = Binding & { status: Verdict; items: CheckItem[] };
+export type Feedback = {
+  stage: string;
+  summary: string;
+  checks?: CheckItem[];
+  findings?: readonly Finding[];
+};
+export type Finding = { steps: string; expected: string; actual: string };
+export type RuleProposal = Binding &
+  Maintenance & {
+    dir: string;
+    candidate: string;
+    key: string;
+    patch: string;
+    evidence: Manifest;
+    approval?: string;
+    approvalReasons?: readonly string[];
+    approvedAt?: string;
+  };
+
+export const ciItem = S.Struct({
+  name: S.String,
+  state: S.String,
+  bucket: S.Literals(["pass", "pending", "fail", "cancel", "skipping"]),
+  link: S.NullOr(S.String),
+  description: S.NullOr(S.String),
+});
+export type CiItem = typeof ciItem.Type;
+
+export interface Task {
+  mcp?: McpGrant;
+  mcpRuns?: Array<{
+    dir: string;
+    key: string;
+    driver: Project["agent"]["driver"];
+    policy: SessionPolicy;
+    initialized: boolean;
+    calls: Call[];
+    evidence: Manifest;
+  }>;
+  original: Issue;
+  issue: Issue;
+  revision: number;
+  version: number;
+  base?: string;
+  head?: string;
+  assessment?: Assessment;
+  reframed?: Reframed;
+  preview?: string;
+  directionRequest?: { version: number; reason: string; reassess?: boolean };
+  spec?: Brief;
+  worker?: { dir: string; summary: string };
+  ruleRequest?: { summary: string; feedback?: Feedback };
+  checks?: CheckReport;
+  feedback?: Feedback;
+  ci?: Binding & { items: readonly CiItem[] };
+  pull?: Pull;
+  policy?: string;
+  maintenance?: RuleProposal;
+  priorRules?: { base: string; candidate: string; paths: string[] };
+  proposal?: RuleProposal;
+  ruleTree?: string;
+  ruleFeedback?: { reason: string; summary: string; changes: Maintenance["changes"] };
+  incoming?: string;
+  hold?: { status: Task["status"]; message: string; problem?: "dependency" | "issue" | "pull" };
+  mergedAt?: string;
+  mergeWarning?: string;
+  trial?: Trial;
+  verification?: Binding & Verification & { dir: string; evidence: Manifest };
+  review?: Binding & Review & { dir: string; evidence: Manifest };
+  pending?: {
+    mcp?: SessionPolicy;
+    dir: string;
+    key: string;
+    kind: "check" | "agent";
+    driver?: Project["agent"]["driver"];
+    dispatchedAt?: string;
+    timeoutSeconds?: number;
+    checkName?: string;
+  };
+  tokens: number;
+  unknownUsage: number;
+  status:
+    | "queued"
+    | "pending"
+    | "waiting"
+    | "paused"
+    | "incomplete"
+    | "manual"
+    | "decision"
+    | "ready"
+    | "done";
+  phase:
+    | "assess"
+    | "reframe"
+    | "sharpen"
+    | "implement"
+    | "check"
+    | "publish"
+    | "review"
+    | "maintain"
+    | "verify"
+    | "gate";
+  branch: string;
+  confirmed: number[];
+  dependencies: number[];
+  worktree: string;
+  initialCheckout?: string;
+  checkoutId?: string;
+  repairs: number;
+  message: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TaskView = Task & {
+  running: boolean;
+  recovery?: "detached" | "receipt" | "unconfirmed";
+  recordedStatus?: "ready" | "pending" | "decision";
+};
+
+export function newTask(p: Project, issue: Issue, mcp: McpGrant = disabled): Task {
+  const now = new Date().toISOString();
+  return {
+    issue,
+    original: issue,
+    mcp,
+    revision: 0,
+    version: 0,
+    phase: "assess",
+    status: "queued",
+    branch: "ronde/issue-" + issue.number,
+    worktree: join(p.trees, "issue-" + issue.number),
+    confirmed: [],
+    dependencies: [],
+    tokens: 0,
+    unknownUsage: 0,
+    repairs: 0,
+    message: "",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+export function eligible(p: Project, issue: Issue) {
+  return issue.state === "open" && issue.labels.includes(p.label);
+}
+export function currentPolicy(p: Project, t: Task) {
+  return !p.configChanged.aborted && p.policyKey === t.policy && eligible(p, t.issue);
+}
+export function binding(t: Task): Binding {
+  if (!t.head || !t.base || !t.version) throw new Error("缺少任务版本或提交");
+  return { head: t.head, base: t.base, version: t.version };
+}
+export function current(t: Task, bound?: Binding) {
+  return !!bound && bound.head === t.head && bound.base === t.base && bound.version === t.version;
+}
+export function abandonPending(t: Task) {
+  if (t.pending?.kind === "agent") t.unknownUsage++;
+  delete t.pending;
+}
+// Invalid evidence can no longer approve a candidate. The commit ID and
+// reviewed paths are still needed to find later reversions on this PR.
+export function invalidateMaintenance(t: Task) {
+  if (!t.maintenance) return;
+  t.priorRules = {
+    base: t.maintenance.base,
+    candidate: t.maintenance.candidate,
+    paths: t.maintenance.changes.map((c) => c.path),
+  };
+  delete t.maintenance;
+}
+export function invalidate(t: Task) {
+  delete t.ci;
+  delete t.checks;
+  delete t.review;
+  delete t.verification;
+}
+export function failed(p: Project, t: Task, feedback: Feedback) {
+  t.feedback = feedback;
+  if (t.repairs >= p.maxRepairs) {
+    t.status = "manual";
+    t.message =
+      (p.maxRepairs ? "已用完 " + t.repairs + " 轮自动修复。" : "已停用自动修复。") +
+      feedback.summary;
+    return;
+  }
+  t.phase = "implement";
+  t.message = "";
+  invalidate(t);
+}

@@ -1,0 +1,28 @@
+[
+  {
+    "position": 1,
+    "view": "inbox",
+    "favorite": false,
+    "tags": [
+      "清晰"
+    ],
+    "comment": "优点：能快速筛选出agent所在状态，但是交互偏传统"
+  },
+  {
+    "position": 2,
+    "view": "tree",
+    "favorite": true,
+    "tags": [
+      "流畅",
+      "fancy"
+    ],
+    "comment": ""
+  },
+  {
+    "position": 3,
+    "view": "monitor",
+    "favorite": false,
+    "tags": [],
+    "comment": "风格适合做偶尔瞄一眼的看板页或者概览页，不适合做详情"
+  }
+]

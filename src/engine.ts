@@ -1,0 +1,326 @@
+import { existsSync } from "node:fs";
+import { mismatch } from "./evidence.ts";
+import { maintain, needsMaintenance, removeCandidate } from "./maintenance.ts";
+import { gate, publish } from "./publish.ts";
+import { review, verify } from "./review.ts";
+import { Duration, Effect, FiberSet, Queue } from "effect";
+import { plan } from "./planning.ts";
+import type { Project } from "./config.ts";
+import { attempt, problem, type Problem } from "./errors.ts";
+import { checkoutIdentity, clean, prepare, recordedCommit } from "./git.ts";
+import { discardStale } from "./jobs.ts";
+import { invalidate, type Task } from "./model.ts";
+import { Store } from "./store.ts";
+import { RegisterChild } from "./process.ts";
+import { fresh, refreshClaim, sync } from "./sync.ts";
+import { checks, implement } from "./work.ts";
+import type { WorkerPool } from "./worker-pool.ts";
+import type { TaskStart } from "./mcp-policy.ts";
+
+const advance = Effect.fn("advance")(function* (
+  p: Project,
+  t: Task,
+  planOnly: boolean,
+  initialBase: string,
+  stop: AbortSignal,
+  recheck: boolean,
+) {
+  yield* attempt(p.assertConfig);
+  const base = recheck ? yield* refreshClaim(p, t, initialBase) : initialBase;
+  if (stop.aborted || t.status !== "queued") return;
+  const missing = !!t.head && !existsSync(t.worktree);
+  const head = yield* prepare(p, t, base);
+  const checkoutId = yield* checkoutIdentity(t);
+  const replaced = missing || (t.checkoutId && t.checkoutId !== checkoutId);
+  t.checkoutId = checkoutId;
+  // A restored commit does not restore ignored environment state such as
+  // node_modules. Re-run setup even if all the Git identifiers still match.
+  if (replaced && t.checks) {
+    const stale = t.pending?.dir;
+    yield* discardStale(t);
+    invalidate(t);
+    if (t.phase !== "maintain" && t.phase !== "implement") {
+      delete t.feedback;
+      t.phase = "check";
+    }
+    if (stale) return yield* problem("执行期间工作目录已重建，请核对上次执行目录 " + stale);
+  }
+  if (
+    t.pending &&
+    head !== t.head &&
+    (t.phase !== "implement" || !(yield* recordedCommit(t.worktree, t.head!, t.pending.dir)))
+  ) {
+    const dir = t.pending.dir;
+    yield* discardStale(t);
+    invalidate(t);
+    return yield* problem("中断期间出现无法确认归属的新提交，请核对执行记录 " + dir);
+  }
+  // Replaying a completed fast-forward is safe only for the saved, approved candidate.
+  const finishingMaintenance =
+    t.phase === "maintain" &&
+    t.proposal?.candidate === head &&
+    t.proposal.base === base &&
+    (!t.proposal.approval || !!t.proposal.approvedAt);
+  if (t.head && (head !== t.head || t.base !== base) && !t.pending && !finishingMaintenance) {
+    invalidate(t);
+    delete t.proposal;
+    delete t.ruleTree;
+    if (!t.spec && t.assessment && (!t.directionRequest || t.directionRequest.reassess)) {
+      delete t.assessment;
+      delete t.reframed;
+      t.phase = "assess";
+    }
+    if (t.feedback) {
+      delete t.feedback;
+      t.phase = "check";
+    }
+    if (t.spec && t.phase !== "implement") t.phase = "check";
+  }
+  if (!t.pending && !finishingMaintenance) {
+    t.head = head;
+    delete t.initialCheckout;
+    t.base = base;
+    yield* clean(t, t.head);
+  }
+  yield* plan(p, t, stop);
+  if (planOnly) return;
+  while (t.status === "queued" && !stop.aborted) {
+    yield* attempt(p.assertConfig);
+    if (
+      !t.pending &&
+      ["implement", "check", "publish", "review", "maintain", "verify"].includes(t.phase) &&
+      !(yield* fresh(p, t))
+    )
+      return;
+    if (stop.aborted) return;
+    switch (t.phase) {
+      case "implement":
+        yield* implement(p, t);
+        break;
+      case "check":
+        if (yield* needsMaintenance(p, t, true)) t.phase = "maintain";
+        else yield* checks(p, t, stop);
+        break;
+      case "maintain":
+        yield* maintain(p, t);
+        break;
+      case "publish":
+        yield* publish(p, t);
+        break;
+      case "review":
+        yield* review(p, t);
+        break;
+      case "verify":
+        yield* verify(p, t);
+        break;
+      case "gate":
+        yield* gate(p, t);
+        if (!t.feedback) return;
+        break;
+      default:
+        return;
+    }
+  }
+});
+
+const dispatch = Effect.fn("dispatch")(function* (
+  p: Project,
+  { base, observed }: { base: string; observed: ReadonlyMap<number, number> },
+  planOnly: boolean,
+  stop: AbortSignal,
+  slots?: WorkerPool,
+  start?: TaskStart,
+) {
+  const db = yield* Store;
+  const queue = yield* attempt(() => (start ? new Set([start.id]) : db.queued(planOnly)));
+  const worker = Effect.gen(function* () {
+    let delayed = false;
+    while (queue.size && !stop.aborted && !p.configChanged.aborted) {
+      // A concurrent sync can change the policy, intake label or
+      // dependency set between polling and our first available slot.
+      const claim = Effect.acquireUseRelease(
+        attempt(() =>
+          stop.aborted || p.configChanged.aborted
+            ? undefined
+            : db.claimNext(queue, planOnly, start ? observed.get(start.id) : undefined),
+        ),
+        (t) =>
+          t
+            ? advance(
+                p,
+                t,
+                planOnly,
+                base,
+                stop,
+                delayed || observed.get(t.issue.number) !== t.revision,
+              ).pipe(
+                Effect.provideService(RegisterChild, (pid) => db.attach(t.issue.number, pid)),
+                Effect.catch((e) =>
+                  attempt(() => {
+                    if (e !== p.configChanged.reason) t.status = "incomplete";
+                    t.message = e.message;
+                    db.save(t, e.message);
+                  }),
+                ),
+                Effect.as(true),
+              )
+            : Effect.succeed(false),
+        (t) =>
+          Effect.sync(() => {
+            if (t) db.release(t.issue.number);
+          }),
+      );
+      const claimed = yield* slots
+        ? Effect.acquireUseRelease(
+            slots.acquire(p, stop),
+            (permit) => {
+              if (!permit) return Effect.succeed(false);
+              delayed ||= permit.delayed;
+              return claim;
+            },
+            (permit) => Effect.sync(() => permit?.release()),
+          )
+        : claim;
+      if (!claimed) return;
+      delayed = true;
+    }
+  });
+  yield* Effect.forEach(Array.from({ length: Math.min(p.maxWorkers, queue.size) }), () => worker, {
+    concurrency: p.maxWorkers,
+    discard: true,
+  });
+});
+
+export const retry = Effect.fn("retry")(function* (
+  p: Project,
+  n: number,
+  addedMinutes?: number,
+  revision?: string,
+) {
+  const db = yield* Store;
+  const t = yield* attempt(() => db.get(n, revision));
+  if (!t || !["incomplete", "manual"].includes(t.status))
+    return yield* problem("仅可重试验证不完整或已转人工的任务");
+  // A failed maintainer may have left partial rule edits. Never carry those
+  // edits into a session that is asked to reconsider the original coverage.
+  let stale: { dir: string; candidate: string } | undefined;
+  if (
+    t.phase === "maintain" &&
+    t.ruleTree &&
+    !t.pending &&
+    (!t.proposal || (yield* Effect.promise(() => mismatch(t.proposal!))))
+  ) {
+    stale = { dir: t.ruleTree, candidate: t.proposal?.candidate ?? t.head! };
+    delete t.proposal;
+    delete t.ruleTree;
+  }
+  t.status = "queued";
+  t.message = "";
+  yield* attempt(() =>
+    db.saveAction(
+      t,
+      "用户要求重试当前阶段" + (stale ? " · 原维护目录 " + stale.dir : ""),
+      addedMinutes,
+    ),
+  );
+  if (stale) yield* removeCandidate(p, stale.dir, stale.candidate);
+});
+
+export function pollRepository(
+  p: Project,
+  stop: AbortSignal,
+  slots?: WorkerPool,
+  start?: TaskStart,
+) {
+  if (!slots) return sync(p, start);
+  return slots.polls.withPermits(1)(
+    Effect.gen(function* () {
+      if (stop.aborted) return;
+      return yield* sync(p, start);
+    }),
+  );
+}
+
+export const run = Effect.fn("run")(function* (
+  p: Project,
+  planOnly: boolean,
+  stop: AbortSignal,
+  slots?: WorkerPool,
+  start?: TaskStart,
+) {
+  const poll = yield* pollRepository(p, stop, slots, start);
+  if (!poll) return;
+  yield* dispatch(p, poll, planOnly, stop, slots, start);
+  yield* attempt(p.assertConfig);
+});
+
+export function untilStopped(signal: AbortSignal) {
+  return Effect.callback<void>((resume) => {
+    const stop = () => resume(Effect.void);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    return Effect.sync(() => signal.removeEventListener("abort", stop));
+  });
+}
+
+export const watch = Effect.fn("watch")(function* (
+  p: Project,
+  planOnly: boolean,
+  stop: AbortSignal,
+  render: Effect.Effect<void, Problem>,
+  onError: (message: string) => void,
+  slots?: WorkerPool,
+  onPoll?: () => void,
+) {
+  stop = AbortSignal.any([stop, p.configChanged]);
+  const pool = yield* FiberSet.make<void, never>();
+  let delay = 500;
+  const display = render.pipe(
+    Effect.catch((error) => Effect.sync(() => onError(error.message))),
+    Effect.timed,
+    Effect.map(([elapsed]) => {
+      // Leave most of the event loop available for workers on large backlogs.
+      // Remote polls, batch completion and shutdown still render immediately.
+      delay = Math.max(500, Math.min(10_000, Math.ceil(Duration.toMillis(elapsed) * 8)));
+    }),
+  );
+  // Publish local progress even when the next network poll is a minute
+  // away. Coalesce concurrent commits and never queue old task snapshots.
+  const db = yield* Store;
+  yield* Effect.forkScoped(
+    Queue.take(db.workerChanges).pipe(
+      Effect.andThen(() => Effect.sleep(delay)),
+      Effect.andThen(display),
+      Effect.forever,
+    ),
+  );
+  while (!stop.aborted) {
+    const polling = Effect.gen(function* () {
+      const poll = yield* pollRepository(p, stop, slots);
+      if (!poll) return;
+      onPoll?.();
+      yield* FiberSet.run(
+        pool,
+        dispatch(p, poll, planOnly, stop, slots).pipe(
+          Effect.matchEffect({
+            onSuccess: () => display,
+            onFailure: (error) => Effect.sync(() => onError(error.message)),
+          }),
+        ),
+      );
+      yield* display;
+    });
+    yield* polling.pipe(
+      Effect.catch((e) =>
+        e === p.configChanged.reason
+          ? Effect.void
+          : Effect.sync(() => onError(e.message)).pipe(Effect.andThen(display)),
+      ),
+    );
+    yield* Effect.raceFirst(Effect.sleep(p.pollSeconds * 1000), untilStopped(stop));
+  }
+  yield* FiberSet.awaitEmpty(pool);
+  // A stop signal can arrive before the next poll. Project the final
+  // snapshot against any policy change before returning the error.
+  yield* attempt(p.assertConfig).pipe(Effect.ensuring(display));
+});

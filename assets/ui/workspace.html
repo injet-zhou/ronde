@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <title>Ronde · 任务编排</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/workspace.css" />
+    <link rel="stylesheet" href="/inspector.css" />
+    <link rel="stylesheet" href="/monitor.css" />
+    <script type="module" src="/workspace.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">跳到主要内容</a>
+    <header class="mast">
+      <div class="identity">
+        <a href="#board" class="brand" aria-label="Ronde 任务编排"
+          ><img src="/mark.svg" alt="" width="31" height="31" />Ronde</a
+        >
+        <span class="separator"></span>
+        <button class="project plain" id="repo" data-do="project" aria-haspopup="dialog">
+          当前仓库
+        </button>
+      </div>
+      <nav aria-label="主导航" id="pages" class="switcher"></nav>
+      <div class="top-actions" id="actions"></div>
+    </header>
+    <div id="notice" role="status" hidden></div>
+    <main id="content" tabindex="-1">
+      <div id="board" class="workbench" hidden>
+        <section class="canvas" aria-label="任务与执行阶段">
+          <h1 class="offscreen">任务编排</h1>
+          <div class="toolbar">
+            <div class="filters" role="group" aria-label="按任务状态筛选"></div>
+            <div class="tools">
+              <label class="search" for="query">
+                <i data-icon="search"></i>
+                <input
+                  type="search"
+                  name="query"
+                  id="query"
+                  placeholder="搜索任务"
+                  aria-label="搜索任务编号、标题或合并请求"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <kbd>/</kbd>
+              </label>
+              <button
+                class="square"
+                data-do="filters"
+                aria-label="筛选与排序"
+                title="筛选与排序"
+                aria-haspopup="true"
+              >
+                <i data-icon="controls"></i>
+              </button>
+            </div>
+          </div>
+          <div id="criteria" hidden></div>
+          <div id="field">
+            <div class="diagram">
+              <svg id="wires" aria-hidden="true"></svg>
+              <div class="lane" id="lane" aria-label="任务队列" role="group"></div>
+              <div class="steps" id="steps" aria-label="执行阶段" role="group"></div>
+            </div>
+            <div id="empty" hidden></div>
+          </div>
+          <div class="map-tools">
+            <div class="map-navigate">
+              <button
+                class="square mini"
+                data-do="previous"
+                aria-label="上一项任务"
+                title="上一项任务  K"
+              >
+                <i data-icon="up"></i>
+              </button>
+              <button class="plain" data-do="locate" title="定位所选任务">
+                <i data-icon="scope"></i><span id="position"></span>
+              </button>
+              <button
+                class="square mini"
+                data-do="next"
+                aria-label="下一项任务"
+                title="下一项任务  J"
+              >
+                <i data-icon="down"></i>
+              </button>
+            </div>
+            <span class="separator"></span>
+            <button class="plain" data-do="density" aria-pressed="false" title="切换任务卡片密度">
+              <i data-icon="list"></i><span>紧凑</span>
+            </button>
+            <span class="separator"></span>
+            <button class="plain" data-do="toggle-pane" title="显示或隐藏详情">
+              <i data-icon="panel"></i><span>详情</span>
+            </button>
+          </div>
+        </section>
+        <div
+          id="divider"
+          role="separator"
+          tabindex="0"
+          aria-label="任务详情宽度"
+          aria-controls="inspector"
+          aria-orientation="vertical"
+          aria-valuenow="500"
+          aria-valuemin="360"
+          aria-valuemax="960"
+          title="拖动调整详情宽度，双击恢复默认"
+        ></div>
+        <section class="inspector" id="inspector" aria-label="任务详情" tabindex="-1">
+          <div id="detail-top"></div>
+          <div id="detail-body" tabindex="0" role="region" aria-label="所选任务内容"></div>
+        </section>
+      </div>
+      <section id="overview" aria-label="运行概览" class="page" hidden></section>
+      <section id="retro" aria-label="复盘" class="page" hidden></section>
+      <div id="starting" role="status">
+        <img width="40" height="40" src="/mark.svg" alt="" />正在读取本地队列…
+      </div>
+    </main>
+    <footer>
+      <div id="connection"></div>
+      <div id="progress"></div>
+      <div id="preferences"></div>
+    </footer>
+    <div id="popover" popover="auto" role="region" aria-label="操作菜单"></div>
+    <dialog id="modal" aria-labelledby="modal-title"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

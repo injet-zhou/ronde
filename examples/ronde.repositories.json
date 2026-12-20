@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "repositories": [
+    { "id": "api", "root": "../api" },
+    { "id": "web", "root": "../web", "config": "./web.config.json" }
+  ]
+}

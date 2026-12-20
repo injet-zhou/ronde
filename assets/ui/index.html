@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ronde · 界面对比</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/views.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <h1>
+          <img width="32" height="32" alt="" src="/mark.svg" />Ronde <i>/</i><span>界面对比</span>
+        </h1>
+        <div class="playback">
+          <span id="status" role="status">连接中</span>
+          <button id="pause" aria-label="暂停演示"></button>
+          <button id="reset" aria-label="重新演示"></button>
+        </div>
+        <div class="tools">
+          <button id="shuffle" aria-label="打乱顺序"><span>打乱顺序</span></button>
+          <button id="export" class="primary" aria-label="导出反馈"><span>导出反馈</span></button>
+        </div>
+      </div>
+    </header>
+    <div id="warning" class="wrap" role="alert" hidden></div>
+    <main class="wrap">
+      <nav id="focus-nav" aria-label="单独查看" hidden>
+        <button id="back">返回对比</button>
+        <button id="prev" aria-label="上一个界面"></button>
+        <button id="next" aria-label="下一个界面"></button>
+      </nav>
+      <div id="panels"></div>
+      <footer><span id="saved" role="status"></span></footer>
+    </main>
+    <div id="notice" role="status"></div>
+    <noscript>请启用 JavaScript 以查看本地队列。</noscript>
+  </body>
+</html>

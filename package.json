@@ -1,0 +1,74 @@
+{
+  "name": "ronde",
+  "version": "0.1.0",
+  "description": "A local, evidence-driven issue to pull request orchestrator",
+  "type": "module",
+  "bin": {
+    "ronde": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "files": [
+    "dist",
+    "assets",
+    "src",
+    "docs",
+    "examples",
+    "skills",
+    "agent_orchestrator.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node --input-type=module -e \"import { chmodSync } from 'node:fs'; chmodSync('dist/cli.js', 0o755)\"",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=4 test/*.test.ts",
+    "release": "npm run build && node scripts/package.ts && node test/integration/package.ts",
+    "test:operator": "node test/integration/operator.ts",
+    "test:browser": "node test/integration/browser.ts",
+    "test:ui": "node test/integration/ui.ts",
+    "test:global": "node test/integration/global.ts",
+    "test:global-forges": "node test/integration/global-forges.ts",
+    "test:global-load": "node test/stress/global.ts",
+    "test:mcp": "node test/integration/mcp.ts",
+    "test:stack": "node test/integration/github.ts --codex",
+    "test:chain": "node test/integration/dependency-chain.ts",
+    "test:approval": "node test/integration/github.ts --approval",
+    "test:rules": "node test/integration/rules.ts",
+    "test:repair": "node test/integration/github.ts --repair",
+    "test:project": "node test/integration/github.ts --project",
+    "test:gitlab": "node test/integration/gitlab.ts",
+    "test:github": "node test/integration/github.ts",
+    "test:codex": "node test/integration/codex.ts",
+    "test:harness": "node test/integration/harness.ts",
+    "test:workspace": "node test/stress/workspace.ts",
+    "test:reader": "node test/stress/reader.ts",
+    "test:backlog": "node test/stress/backlog.ts",
+    "test:lifecycle": "node test/stress/lifecycle.ts",
+    "test:handoff": "node test/stress/handoff.ts",
+    "test:watch": "node test/stress/watch.ts",
+    "test:crash": "node test/stress/crash.ts",
+    "test:stress": "node test/stress/parallel.ts",
+    "check": "npm run typecheck && npm run build && npm test",
+    "dev": "node src/cli.ts",
+    "ui": "node src/cli.ts ui",
+    "ui:global": "node src/cli.ts ui --global",
+    "ui:compare": "node src/cli.ts ui --compare",
+    "demo": "node src/cli.ts demo",
+    "format": "prettier --write assets src scripts test docs examples README.md",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "jsonc-parser": "3.3.1",
+    "saxes": "6.0.0",
+    "smol-toml": "1.9.1"
+  },
+  "devDependencies": {
+    "@octokit/graphql-schema": "16.0.0",
+    "@types/node": "24.19.5",
+    "axe-core": "4.14.1",
+    "playwright-core": "1.61.1",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2"
+  }
+}

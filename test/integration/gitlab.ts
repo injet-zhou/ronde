@@ -1,0 +1,228 @@
+import { strict as assert } from "node:assert";
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { installPackage, openWorkbench } from "./install.ts";
+import { review, verification, worker } from "../actors.ts";
+import { enableVerify, entrypoint, lab } from "../fixture.ts";
+import { offlineGitlab } from "./offline-gitlab.ts";
+
+// Exercise the real Git transport, HTTP client and controller in separate
+// processes. A real GitLab instance and user credentials are never contacted.
+test("self-managed GitLab from labelled issues through MR checks, withdrawal, merge and dependent delivery", async (t) => {
+  const entry = process.argv.includes("--package")
+    ? installPackage(t, "ronde-团队's 测试 #3 & 20%-").bin
+    : entrypoint;
+  const f = lab(t, [], {}, entry);
+  const original = f.git("--git-dir", f.remote, "rev-parse", "main");
+  const tls = process.argv.includes("--tls");
+  const { token, project, instance, sshHost, calls, tip, pipeline, mrs } = await offlineGitlab(
+    t,
+    f,
+    tls,
+  );
+  pipeline.status = "running";
+  f.env.CI_JOB_TOKEN = "synthetic-job";
+  const guard =
+    'if(process.env.GITLAB_TOKEN||process.env.GLAB_TOKEN||process.env.CI_JOB_TOKEN)throw Error("GitLab token leaked");';
+  const model = "opencode-go/deepseek-v4.1-flash";
+  f.configure({
+    stageAgents: {
+      reframe: { driver: "pi", command: [process.execPath, "do-not-display"], model },
+      sharpen: { driver: "opencode", command: [process.execPath, "do-not-display"], model },
+    },
+    checks: [{ name: "test", command: [process.execPath, "-e", guard] }],
+  });
+  f.setup(
+    guard +
+      `
+    if(stage==="implement"&&request.feedback?.stage==="ci"){
+      if(!request.feedback.summary.includes("lint"))throw Error("missing pipeline feedback");
+      appendFileSync("README.md","lint fixed\\n");
+      reply({summary:"Fixed lint",gaps:[]});
+    }
+  ` +
+      worker +
+      review +
+      verification,
+  );
+  enableVerify(f);
+  const base = tip("main");
+  assert.notEqual(base, original);
+  const cli = async (...args: string[]) => {
+    const result = await promisify(execFile)(process.execPath, [entry, ...args, "--json"], {
+      cwd: f.repo,
+      env: f.env,
+      timeout: 60000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    assert.ok(!result.stdout.includes(token));
+    return JSON.parse(result.stdout);
+  };
+  const expectDiagnostic = (reason: RegExp) =>
+    assert.rejects(cli("doctor"), (error: { code?: number; stdout?: string }) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stdout ?? "", reason);
+      assert.ok(!error.stdout?.includes(token));
+      return true;
+    });
+  if (tls) {
+    assert.ok(instance.startsWith("https://"));
+    const trusted = f.env.NODE_EXTRA_CA_CERTS;
+    delete f.env.NODE_EXTRA_CA_CERTS;
+    await expectDiagnostic(/TLS/);
+    f.env.NODE_EXTRA_CA_CERTS = trusted;
+  }
+  delete f.env.GITLAB_TOKEN;
+  delete f.env.GLAB_TOKEN;
+  await expectDiagnostic(/GITLAB_TOKEN/);
+  assert.equal(calls.length, 0);
+  f.env.GLAB_TOKEN = token;
+  assert.equal((await cli("doctor")).ok, true);
+  f.env.GLAB_TOKEN = "glpat-unused";
+  f.env.GITLAB_TOKEN = token;
+  assert.equal((await cli("doctor")).ok, true);
+  const [start, blocked] = await cli("sync");
+  assert.equal(start.status, "queued");
+  assert.equal(blocked.status, "waiting");
+  assert.match(blocked.message, /等待前置 MR 合入 main/);
+  const [pending] = await cli("run");
+  assert.equal(pending.status, "pending", pending.message);
+  assert.equal(pending.pull.number, 41);
+  assert.equal(pending.pull.draft, true);
+  assert.equal(mrs.size, 1);
+  const first = mrs.get(41)!;
+  assert.equal(tip("main"), base);
+  first.title = "Draft: Owner title";
+  first.description = "Keep manual note\n" + first.description;
+  pipeline.status = "success";
+  pipeline.rerun = true;
+  const [interrupted] = await cli("run");
+  assert.equal(interrupted.status, "pending", interrupted.message);
+  assert.equal(first.draft, true);
+  assert.doesNotMatch(first.description, /待人工合并/);
+  pipeline.status = "success";
+  const [ready] = await cli("run");
+  assert.equal(ready.status, "ready", ready.message);
+  assert.equal(ready.ci.items.length, 2);
+  assert.equal(first.title, "Owner title");
+  assert.match(first.description, /^Keep manual note/);
+  assert.match(first.description, /待人工合并/);
+  assert.ok(first.description.includes(instance + "/" + project + "/-/pipelines/841"));
+  assert.ok(first.description.includes(instance + "/" + project + "/-/jobs/704"));
+  assert.equal(first.draft, false);
+  assert.equal(ready.pull.url, instance + "/" + project + "/-/merge_requests/41");
+  pipeline.status = "running";
+  const [withdrawn] = await cli("sync");
+  assert.equal(withdrawn.status, "pending");
+  assert.equal(first.draft, true);
+  pipeline.status = "success";
+  const [resumed] = await cli("run");
+  assert.equal(resumed.status, "ready", resumed.message);
+  assert.deepEqual(
+    f.requests().map((r) => r.stage),
+    ["assess", "implement", "review", "verify"],
+  );
+  assert.equal(tip("main"), base);
+  pipeline.failedHead = resumed.head;
+  pipeline.status = "failed";
+  const [repaired] = await cli("run");
+  assert.equal(repaired.status, "ready", repaired.message);
+  assert.notEqual(repaired.head, resumed.head);
+  assert.equal(repaired.pull.number, 41);
+  assert.equal(repaired.repairs, 1);
+  assert.equal(repaired.review.head, repaired.head);
+  assert.equal(repaired.verification.head, repaired.head);
+  assert.match(first.description, /^Keep manual note/);
+  assert.equal(first.title, "Owner title");
+  assert.equal(first.draft, false);
+  assert.equal(tip("main"), base);
+  // Only the owner advances the target. No GitLab merge endpoint is exposed.
+  f.git("--git-dir", f.remote, "update-ref", "refs/heads/main", repaired.head, base);
+  first.state = "merged";
+  first.merged_at = new Date().toISOString();
+  const [done, next] = await cli("run");
+  assert.equal(done.status, "done", done.message);
+  assert.equal(next.status, "ready", next.message);
+  assert.equal(next.base, repaired.head);
+  assert.equal(next.pull.number, 42);
+  assert.equal(tip("main"), repaired.head);
+  assert.equal(calls.filter((c) => c === "POST /merge_requests").length, 2);
+  f.configure({ gitlabUrl: instance + "/other" });
+  assert.deepEqual(
+    await cli("status"),
+    [],
+    "the same namespace on a different instance is isolated",
+  );
+  f.configure({ gitlabUrl: instance + "/" });
+  assert.equal((await cli("audit")).ok, true);
+  assert.match(f.cli("status"), /MR !42/);
+  assert.match(f.cli("show", "2"), /MR +https?:\/\/127\.0\.0\.1/);
+  const report = await cli("report");
+  const html = readFileSync(report.path, "utf8");
+  assert.ok(html.includes('href="' + instance + "/" + project + '/-/issues/2"'));
+  assert.ok(html.includes('href="' + instance + "/" + project + '/-/merge_requests/42"'));
+  assert.ok(html.includes("MR !42"));
+  assert.ok(!html.includes("github.com/" + project));
+  assert.ok(!html.includes(token));
+  const ui = await openWorkbench(t, entry, f.repo, f.env, "--live");
+  assert.equal(ui.root, f.repo);
+  const origin = new URL(ui.url).origin;
+  const settings = await (await fetch(origin + "/api/project")).text();
+  assert.ok(!settings.includes("do-not-display"));
+  if (process.argv.includes("--package"))
+    assert.ok(JSON.parse(settings).command.includes("/dist/cli.js"));
+  assert.equal(JSON.parse(settings).links.pull, instance + "/" + project + "/-/merge_requests/");
+  assert.deepEqual(
+    JSON.parse(settings).stageAgents.map((row: { driver: string }) => row.driver),
+    ["pi", "opencode"],
+  );
+  if (!process.argv.includes("--browser")) return;
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const unexpected: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).origin !== origin) unexpected.push(r.url());
+  });
+  page.on("pageerror", (e) => unexpected.push(e.message));
+  await page.goto(origin);
+  const repoName = page.locator("#repo .repo-name");
+  assert.equal(await repoName.locator("b").innerText(), "manual");
+  assert.match(await repoName.locator(".owner").innerText(), /org\/engineering/);
+  const search = page.getByRole("searchbox", { name: /MR/ });
+  await search.fill("!42");
+  await page.locator('.task-node[data-id="1"]').waitFor({ state: "hidden" });
+  await page.locator('.task-node[data-id="2"]').click();
+  await page.locator('.phase[data-step="5"]').click();
+  assert.equal(
+    await page.locator(".issue-id a").getAttribute("href"),
+    instance + "/" + project + "/-/issues/2",
+  );
+  const link = page.getByRole("link", { name: "打开 MR" });
+  assert.equal(await link.getAttribute("href"), next.pull.url);
+  assert.match(await page.locator(".headline-meta a").innerText(), /MR !42/);
+  await page.locator('[data-do="project"]:visible').first().click();
+  const info = await page.locator("#modal").innerText();
+  assert.ok(info.includes(instance) && info.includes("GitLab"));
+  assert.ok(info.includes(sshHost));
+  assert.ok(info.includes("pi · " + model) && info.includes("opencode · " + model));
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await repoName.innerText(), "manual");
+  const filters = page.getByRole("group", { name: "按任务状态筛选", includeHidden: true });
+  assert.equal(await filters.isVisible(), false, "expanded mobile search covers the status tabs");
+  await search.fill("");
+  await search.blur();
+  await filters.waitFor({ state: "visible" });
+  assert.deepEqual(unexpected, []);
+  const snapshot = await browser.newPage();
+  await snapshot.goto(report.url);
+  await snapshot.getByRole("searchbox").fill("!42");
+  const visible = snapshot.locator(".tasks .row:visible");
+  assert.equal(await visible.count(), 1);
+  assert.equal(await visible.getAttribute("href"), "#issue-2");
+});
