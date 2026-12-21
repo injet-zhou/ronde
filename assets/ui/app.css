@@ -8,15 +8,16 @@
   --soft: #f2f3f5;
   --blue: #3874f6;
   --ease: cubic-bezier(0.2, 0.82, 0.2, 1);
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --sans:
+    "MiSans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "PingFang SC",
+    "Microsoft YaHei UI", "Droid Sans Fallback", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", Consolas, Menlo, Monaco, monospace;
   --gutter: clamp(20px, 2.6vw, 52px);
   --gap: clamp(16px, 1.55vw, 30px);
   --pad: clamp(16px, 1.48vw, 28px);
   --head: 68px;
   --height: clamp(500px, calc(100svh - 309px), 708px);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei UI",
-    "Droid Sans Fallback", sans-serif;
+  font-family: var(--sans);
   color: var(--fg);
   background: #f5f6f8;
   font-size: 14px;

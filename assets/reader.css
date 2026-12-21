@@ -9,12 +9,9 @@
   --ok: #087055;
   --decision: #965112;
   --error: #a63342;
-  --sans:
-    "Avenir Next", system-ui, "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif;
-  --mono: "SFMono-Regular", "Cascadia Mono", "Noto Sans Mono", monospace;
-  --display:
-    "Gill Sans", "Avenir Next", "Helvetica Neue", "PingFang SC", "Microsoft YaHei",
-    "WenQuanYi Zen Hei", sans-serif;
+  --sans: "MiSans", system-ui, "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", Consolas, Menlo, Monaco, monospace;
+  --display: "MiSans", system-ui, "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif;
   --bar: 74px;
   --side: clamp(280px, 25vw, 365px);
   --gutter: clamp(22px, 4vw, 64px);
@@ -41,9 +38,14 @@ textarea {
   font: inherit;
   color: inherit;
 }
-code {
-  font: 0.92em/1.5 var(--mono);
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.94em;
   font-variant-ligatures: none;
+}
+code {
+  line-height: 1.5;
 }
 h1,
 h2,

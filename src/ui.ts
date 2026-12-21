@@ -22,6 +22,7 @@ const media: Record<string, string> = {
   css: "text/css",
   svg: "image/svg+xml",
   html: "text/html",
+  woff2: "font/woff2",
 };
 const shared = ["/icons.js", "/mark.svg"];
 const compare = new Set([...shared, "/app.js", "/views.js", "/demo.js", "/app.css", "/views.css"]);
@@ -243,8 +244,10 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
       return;
     }
     const workspace = !!single || !!global;
+    const font = /^\/fonts\/(?:fonts\.css|MiSans-[A-Za-z0-9._-]+\.woff2)$/.test(path);
     if (
       path !== "/" &&
+      !font &&
       !(view && global!.get(view[1]!)) &&
       !(global && ["/global.css", "/global.js"].includes(path)) &&
       !(workspace ? product : compare).has(path)
@@ -262,8 +265,9 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
               : "/index.html"
             : path;
       const bytes = readFileSync(new URL("../assets/ui" + file, import.meta.url));
-      const mime = media[file.split(".").pop()!];
-      res.writeHead(200, { "Content-Type": mime + "; charset=utf-8" }).end(bytes);
+      const type = media[file.split(".").pop()!];
+      const mime = file.endsWith(".woff2") ? type : type + "; charset=utf-8";
+      res.writeHead(200, { "Content-Type": mime }).end(bytes);
     } catch {
       res.writeHead(500).end();
     }
