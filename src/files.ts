@@ -13,7 +13,10 @@ import {
 } from "node:fs";
 
 export function digest(data: unknown) {
-  return createHash("sha256").update(JSON.stringify(data)).digest("hex");
+  return digestText(JSON.stringify(data));
+}
+export function digestText(text: string) {
+  return createHash("sha256").update(text).digest("hex");
 }
 
 export function jsonText(data: unknown) {

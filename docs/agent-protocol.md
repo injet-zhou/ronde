@@ -2,7 +2,7 @@
 
 ## 默认执行器和阶段覆盖
 
-`agent` 是默认配置。`stageAgents` 中每个键对应一个会启动会话的阶段，取值是完整执行器对象。未指定的阶段使用 `agent`。`check`、`publish` 和 `gate` 由调度器处理。默认配置保持为 Codex。
+`agent` 是仓库默认配置，初始化时默认使用 Codex。`stageAgents` 中每个键对应一个会启动会话的阶段，可单独指定 `driver`、`command` 或 `model`。`check`、`publish` 和 `gate` 由调度器处理。
 
 ```json
 {
@@ -18,9 +18,15 @@
 }
 ```
 
-`ronde init --agent pi --model opencode-go/deepseek-v4.1-flash` 会把选择写进本地配置。`model` 原样作为一个 `--model` 参数传给原生 CLI。省略时使用 CLI 自身设置。请先核对本机的提供方名称和模型权限。`command` 是程序及固定前缀参数的数组，使用可执行文件名或绝对路径，不拼接整行 Shell 字符串。Ronde 会追加子命令、会话和输出参数。包装程序需保留标准输入、标准输出和退出码。自定义 `json` 执行器可在 `command` 内自行指定模型。
+`ronde init --agent pi --model opencode-go/deepseek-v4.1-flash` 会把选择写进本地配置。`command` 是程序及固定前缀参数的数组，使用可执行文件名或绝对路径。Ronde 会追加子命令、会话和输出参数。包装程序需保留标准输入、标准输出和退出码。
 
-更改执行器、模型或阶段覆盖会改变执行策略。旧会话的退出记录仍按原执行器统计用量，旧结论不能直接批准另一种配置的任务。`doctor` 对使用原生名称的命令检查所需的帮助选项，对自定义包装脚本只确认可执行。它不调用模型，也不验证模型账号或剩余额度。
+每次派发按[任务阶段、任务默认、仓库阶段、仓库默认](operations.md#任务级执行配置)的优先级逐字段解析。
+
+- 只设 `model` 时，它适用于该层继承到的驱动。原生 CLI 收到一个 `--model` 参数。请核对模型权限，尤其是任务默认模型会覆盖多个仓库阶段时。
+- 同一驱动下省略 `model` 会继承下层模型。升级后，旧的同驱动阶段对象即使写了 `command`，也会开始继承仓库默认模型。如需继续让 CLI 自选，请显式设置 `"model": null`。切换驱动会清除之前的模型，即使更高层再切回原驱动也不会恢复它。
+- 命令只从与最终驱动匹配的仓库阶段、仓库默认中依次选取。阶段命令未写驱动时属于仓库默认驱动。没有匹配命令时直接调用 `codex`、`pi` 或 `opencode`。自定义 `json` 必须有匹配的仓库命令，模型只能由该命令自行指定。
+
+更改仓库执行器配置会改变仓库执行策略。任务覆盖仅影响后续派发，旧会话仍按原执行器统计用量。`doctor` 检查仓库配置，对使用原生名称的命令检查所需的帮助选项，对自定义包装脚本只确认可执行。它不调用模型，也不验证模型账号或剩余额度。
 
 ## Pi 与 OpenCode
 
@@ -35,6 +41,10 @@
 ## Codex
 
 默认设置为 `{"driver":"codex","command":["codex"]}`。需要支持 `exec`、`--ephemeral`、`--no-subagents`、`--json`、`--sandbox`、`--output-schema` 和 `-o` 的版本。可通过 `codex exec --help` 核对本机选项。Ronde 使用[非交互执行](https://developers.openai.com/codex/noninteractive/)，不恢复旧会话。
+
+Ronde 在每次会话的独立配置中设置 `approval_policy = "never"`。命令受阶段沙箱约束，无法在后台请求人工提权。需要额外权限的步骤应报告为 `gaps`。
+
+Linux 上，Codex 需要在系统临时目录之外创建 `codex-linux-sandbox` 等辅助程序。Ronde 优先在当前用户私有的 `$XDG_RUNTIME_DIR` 下创建权限为 `0700` 的会话目录。不可用时尝试 `$XDG_CACHE_HOME`（默认 `~/.cache`），要求目录属于当前用户且组和其他用户不可写。会话退出后清理。若两处都不可用，请检查运行服务的用户、目录权限和 `TMPDIR`。MCP 通信仍使用独立的短路径。
 
 每次调用的工作目录都是任务 Worktree，维护阶段使用独立的临时 Worktree。只有实现和规则维护使用 `workspace-write`，其余阶段用 `read-only`。请求 JSON 从标准输入传入，结果按生成的 JSON Schema 输出至证据目录的 `answer.json`。标准输出保存 JSONL 事件。按 `turn.completed` 里的输入和输出 Token 求和，缓存命中和推理用量不再次相加。用量逐行读取，最终答复损坏时仍保留各轮已知数字。会话异常退出、缺少用量或有损坏的事件时，该次调用会计入 `missingUsage`，完整总数显示为未知。任务是否通过仍以命令退出状态、结构化答复和相应证据为准。
 

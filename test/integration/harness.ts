@@ -250,7 +250,7 @@ for (const driver of ["pi", "opencode", "mixed"]) {
       const address = server.address();
       assert.ok(address && typeof address === "object");
       const env = {
-        ...provider(f.root, "http://127.0.0.1:" + address.port + "/v1"),
+        ...provider(f.root, "http://127.0.0.1:" + address.port + "/v1", driver),
         ...gitlab?.env,
       };
       f.configure({ agent: fallback, stageAgents: overrides });

@@ -315,7 +315,7 @@ for (const driver of ["pi", "opencode", "codex"]) {
         });
         const address = server.address();
         assert.ok(address && typeof address === "object");
-        env = provider(f.root, "http://127.0.0.1:" + address.port + "/v1");
+        env = provider(f.root, "http://127.0.0.1:" + address.port + "/v1", driver);
         const path = join(env.XDG_CONFIG_HOME!, "opencode", "opencode.json");
         writeFileSync(
           path,
@@ -334,7 +334,17 @@ for (const driver of ["pi", "opencode", "codex"]) {
         );
       }
       env.RONDE_MCP_DOCS = "approved-value";
-      f.cli("sync", "--issue", "1", "--mcp", "auto:docs");
+      f.cli(
+        "sync",
+        "--issue",
+        "1",
+        "--mcp",
+        "auto:docs",
+        "--stage",
+        "implement",
+        "--agent",
+        driver,
+      );
       const output = await promisify(execFile)(process.execPath, [entry, "run", "--json"], {
         cwd: f.repo,
         env,
@@ -359,6 +369,11 @@ for (const driver of ["pi", "opencode", "codex"]) {
         servers: ["docs"],
         reason: "Check the guide before editing",
       });
+      for (const task of tasks) {
+        const run = task.agentRuns.find((r: { stage: string }) => r.stage === "implement");
+        assert.equal(run.agent.sources.driver, task.issue.number === 1 ? "taskStage" : "repoStage");
+        assert.equal(run.agent.driver, driver);
+      }
       assert.equal(tasks[0].mcpRuns[0].policy.mode, "auto");
       assert.deepEqual(
         tasks[0].mcpRuns[0].calls.map((c: any) => c.status),

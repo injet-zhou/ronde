@@ -85,7 +85,7 @@ export function agentEnvironment(agent: AgentConfig, writable: boolean) {
       share: "disabled",
       autoupdate: false,
       snapshot: false,
-      small_model: agent.model,
+      small_model: agent.model ?? undefined,
       // OpenCode also gates its worktree removal tool on "edit". Exclude
       // the session-management plugin even for a writable implementation.
       plugins: ["-opencode.tools", fileURLToPath(new URL("./opencode-paths/", import.meta.url))],

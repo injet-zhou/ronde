@@ -1,8 +1,8 @@
 import { sealReport } from "./evidence.ts";
 import { needsMaintenance } from "./maintenance.ts";
 import { Effect } from "effect";
-import { ask } from "./agent.ts";
-import { agentFor, type Project } from "./config.ts";
+import { ask, sessionAgent } from "./agent.ts";
+import type { Project } from "./config.ts";
 import { fileToolsOnly } from "./harness.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean, diff } from "./git.ts";
@@ -20,9 +20,11 @@ const preview = (patch: string) => ({
 export const review = Effect.fn("review")(function* (p: Project, t: Task) {
   const db = yield* Store;
   const patch = yield* diff(t);
+  const agent = yield* sessionAgent(p, t, "review");
   const { result, dir, driver } = yield* ask(
     p,
     t,
+    agent,
     reviewSchema,
     "Apply interrogate independently to the entire diff. Read only. Summarize intent from the issue and spec. " +
       "Run the adversarial checks yourself in this session without arena, subagents or extra worktrees. " +
@@ -30,7 +32,7 @@ export const review = Effect.fn("review")(function* (p: Project, t: Task) {
       "Record reproduced defects in findings, unconfirmed risks in risks and missing evidence in gaps. " +
       "Return incomplete if necessary checks cannot run. Inspect featureMap if specified and report affected " +
       "entries in features. " +
-      (fileToolsOnly(agentFor(p, "review"))
+      (fileToolsOnly(agent)
         ? "If diffTruncated is true and you cannot inspect all changes, return incomplete and explain the gap."
         : "Use git diff base...head if the preview is truncated."),
     {
@@ -74,10 +76,12 @@ export const verify = Effect.fn("verify")(function* (p: Project, t: Task) {
     return yield* problem("请指定仓库 verify-xxx/SKILL.md");
   const db = yield* Store;
   const required = requirements(t.spec!);
-  const filesOnly = fileToolsOnly(agentFor(p, "verify"));
+  const agent = yield* sessionAgent(p, t, "verify");
+  const filesOnly = fileToolsOnly(agent);
   const { result, dir, driver } = yield* ask(
     p,
     t,
+    agent,
     verificationSchema,
     "Start an independent acceptance session. Run the repository skill against this exact checkout. " +
       "When an explicit revision or user decision supersedes an original requirement, document that change as evidence for the original ID. " +

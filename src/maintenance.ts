@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Effect } from "effect";
-import { ask } from "./agent.ts";
+import { ask, sessionAgent } from "./agent.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { digest } from "./files.ts";
@@ -206,6 +206,7 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
   } = yield* ask(
     p,
     t,
+    yield* sessionAgent(p, t, "maintain"),
     maintenanceSchema,
     "Apply maintain-verification-skill. You may ONLY edit the listed verification paths. " +
       "Reconcile affected features in this session. Perform the source and live checks yourself. " +

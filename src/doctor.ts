@@ -3,13 +3,13 @@ import { delimiter, join, resolve } from "node:path";
 import { Effect } from "effect";
 import { agentCommand, executionEnvironment } from "./harness.ts";
 import {
-  agentFor,
   type AgentConfig,
   checkGap,
   skillDirs,
   verificationCandidates,
   type Project,
 } from "./config.ts";
+import { agentStage, repositoryAgent } from "./execution.ts";
 import { localIssues } from "./forge.ts";
 import { attempt, problem, type Problem } from "./errors.ts";
 import { githubAccess } from "./github.ts";
@@ -176,7 +176,8 @@ export const diagnose = Effect.fn("diagnose")(function* (p: Project) {
     target
       ? committedFile(p.root, target, path).pipe(
           Effect.as(
-            agentFor(p, "maintain").driver === "codex" && /^\.(?:agents|codex|aws)\//.test(path)
+            repositoryAgent(p, "maintain").driver === "codex" &&
+              /^\.(?:agents|codex|aws)\//.test(path)
               ? path + " · Codex 默认只读，规则文件本身的修改可能需人工处理"
               : path,
           ),
@@ -196,8 +197,9 @@ export const diagnose = Effect.fn("diagnose")(function* (p: Project) {
     );
   }
   yield* check("Agent CLI", agentCheck(p, p.agent));
-  for (const [stage, agent] of Object.entries(p.stageAgents ?? {}))
-    yield* check("Agent CLI · " + stage, agentCheck(p, agent));
+  for (const stage of agentStage.literals)
+    if (p.stageAgents?.[stage])
+      yield* check("Agent CLI · " + stage, agentCheck(p, repositoryAgent(p, stage)));
   // MCP is opt-in. Missing optional dependencies should not stop tasks
   // which never request them. Never connect to a server during diagnosis.
   for (const server of p.mcp?.servers ?? []) {

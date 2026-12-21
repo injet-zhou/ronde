@@ -1,14 +1,44 @@
 // Render native profiles in a private temporary directory. Credentials and
 // provider settings are runtime inputs only, never part of the job or prompt.
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, sep } from "node:path";
 import { parse as parseToml, stringify } from "smol-toml";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
 import type { AgentConfig } from "./config.ts";
 import { readText, writeJson, writePrivate } from "./files.ts";
 import { piTools } from "./harness.ts";
 import type { ClientConfig, SessionPolicy } from "./mcp-session.ts";
+
+// Linux Codex refuses to install its sandbox helper under the system temp
+// directory. A PATH inherited from another Codex session can mask this.
+export function createCodexSession(env: NodeJS.ProcessEnv) {
+  if (process.platform !== "linux") return mkdtempSync(join(tmpdir(), "ronde-codex-"));
+  const tmp = realpathSync(tmpdir());
+  const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache");
+  for (const [root, runtime] of [
+    [env.XDG_RUNTIME_DIR, true],
+    [cache, false],
+  ] as const) {
+    if (!root || !isAbsolute(root)) continue;
+    try {
+      if (!runtime) mkdirSync(root, { recursive: true, mode: 0o700 });
+      const base = realpathSync(root);
+      if (base === tmp || base.startsWith(tmp + sep)) continue;
+      const info = statSync(base);
+      if (
+        !info.isDirectory() ||
+        info.uid !== process.getuid?.() ||
+        info.mode & (runtime ? 0o077 : 0o022)
+      )
+        continue;
+      return mkdtempSync(join(base, "ronde-codex-"));
+    } catch {
+      // A service may have no runtime directory, or a read-only home.
+    }
+  }
+  return undefined;
+}
 
 function pick(record: Record<string, unknown>, keys: string[]) {
   return Object.fromEntries(
@@ -70,6 +100,8 @@ export function settings(
       join(profile, "config.toml"),
       stringify({
         ...provider,
+        // codex exec has no interactive approver. Keep the stage's sandbox.
+        approval_policy: "never",
         check_for_update_on_startup: false,
         analytics: { enabled: false },
         features: {

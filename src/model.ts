@@ -1,3 +1,4 @@
+import type { AgentSnapshot, AgentStage, Execution, ExecutionChange } from "./execution.ts";
 import type { Manifest } from "./evidence.ts";
 import type { Trial } from "./metrics.ts";
 import { Schema as S } from "effect";
@@ -92,7 +93,26 @@ export const ciItem = S.Struct({
 });
 export type CiItem = typeof ciItem.Type;
 
+export type TaskStart = {
+  id: number;
+  mcp?: McpGrant;
+  execution?: ExecutionChange;
+  revision?: number;
+  create?: boolean;
+};
+export type AgentRun = {
+  stage: AgentStage;
+  version: number;
+  repair: number;
+  dir: string;
+  key: string;
+  jobHash: string;
+  agent: AgentSnapshot;
+};
+
 export interface Task {
+  execution?: Execution;
+  agentRuns?: AgentRun[];
   mcp?: McpGrant;
   mcpRuns?: Array<{
     dir: string;
@@ -155,17 +175,7 @@ export interface Task {
     | "decision"
     | "ready"
     | "done";
-  phase:
-    | "assess"
-    | "reframe"
-    | "sharpen"
-    | "implement"
-    | "check"
-    | "publish"
-    | "review"
-    | "maintain"
-    | "verify"
-    | "gate";
+  phase: AgentStage | "check" | "publish" | "gate";
   branch: string;
   confirmed: number[];
   dependencies: number[];

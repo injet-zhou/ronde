@@ -4,7 +4,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Context, Effect, Layer, Queue, Schedule } from "effect";
 import type { Project } from "./config.ts";
-import { authorize, mcpText, setGrant, type McpGrant, type McpRequest } from "./mcp-policy.ts";
+import { setExecution, changeText, type ExecutionChange } from "./execution.ts";
+import { authorize, mcpText, setGrant, type McpRequest } from "./mcp-policy.ts";
 import { attempt, problem } from "./errors.ts";
 import {
   currentPolicy,
@@ -14,6 +15,7 @@ import {
   type SyncHealth,
   type Task,
   type TaskView,
+  type TaskStart,
 } from "./model.ts";
 import type { TrialSource } from "./metrics.ts";
 import { alive, birth, orphanAlive } from "./pids.ts";
@@ -462,18 +464,24 @@ class Ledger {
     this.owned.delete(n);
     if (worker) Queue.offerUnsafe(this.workerChanges, undefined);
   }
-  ingest(issue: Issue, mcp?: McpGrant) {
+  ingest(issue: Issue, { mcp, execution }: Pick<TaskStart, "mcp" | "execution"> = {}) {
     return this.transaction(() => {
       const t = this.get(issue.number);
       if (!t) {
         const task = newTask(this.project, issue, mcp);
+        if (execution) setExecution(this.project, task, execution);
         this.statement("INSERT INTO tasks(repo,number,revision,document) VALUES(?,?,?,?)").run(
           this.repo,
           issue.number,
           0,
           JSON.stringify(task),
         );
-        this.event(task, "领取 Issue" + (mcp ? " · " + mcpText(mcp) : ""));
+        this.event(
+          task,
+          ["领取 Issue", mcp && mcpText(mcp), execution && changeText(execution)]
+            .filter(Boolean)
+            .join(" · "),
+        );
         return true;
       }
       return false;
@@ -493,6 +501,14 @@ class Ledger {
       ).run(this.repo, t.issue.number, t.version, JSON.stringify(t.spec));
     this.event(t, detail);
     t.revision = revision;
+  }
+  configureAgent(id: number, change: ExecutionChange, revision?: string) {
+    this.project.assertConfig();
+    const t = this.get(id, revision);
+    if (!t) throw problem("没有任务 #" + id);
+    setExecution(this.project, t, change);
+    this.save(t, changeText(change));
+    return t;
   }
   configureMcp(id: number, request: McpRequest, revision?: string) {
     this.project.assertConfig();

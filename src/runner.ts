@@ -9,24 +9,27 @@ import { executionEnvironment } from "./harness.ts";
 import { changesSince } from "./changes.ts";
 import { birth, signalGroup } from "./pids.ts";
 import { checksum, digest, writeJson } from "./files.ts";
-import type { AgentConfig } from "./config.ts";
+import type { AgentSnapshot } from "./execution.ts";
 import type { McpServer } from "./mcp-policy.ts";
 import type { SessionPolicy } from "./mcp-session.ts";
-import { settings } from "./driver-settings.ts";
+import { createCodexSession, settings } from "./driver-settings.ts";
 
-export interface Job {
+type Command = {
   command: readonly string[];
   env?: Record<string, string>;
   cwd: string;
   timeoutSeconds: number;
-  kind: "agent" | "check";
-  driver?: AgentConfig["driver"];
-  mcp?: SessionPolicy;
-}
+};
+export type Job = Command &
+  (
+    | { kind: "agent"; agent: AgentSnapshot; driver?: AgentSnapshot["driver"]; mcp?: SessionPolicy }
+    | { kind: "check"; agent?: never; driver?: never; mcp?: never }
+  );
 
 const dir = process.argv[2]!;
 const path = (file: string) => join(dir, file);
-const job = JSON.parse(readFileSync(path("job.json"), "utf8")) as Job & {
+const job = JSON.parse(readFileSync(path("job.json"), "utf8")) as Omit<Job, "agent"> & {
+  agent?: AgentSnapshot; // Absent in receipts prepared by older controllers.
   key: string;
   stage: string;
   head: string;
@@ -47,12 +50,11 @@ const stderr = openSync(path("stderr.log"), "w", 0o600);
 const scratch =
   process.platform !== "win32" && job.mcp && Buffer.byteLength(tmpdir()) > 72 ? "/tmp" : tmpdir();
 const temporary =
-  job.mcp || driver === "opencode" || driver === "codex"
-    ? mkdtempSync(join(scratch, "ronde-session-"))
-    : undefined;
+  job.mcp || driver === "opencode" ? mkdtempSync(join(scratch, "ronde-session-")) : undefined;
 const tools =
   job.mcp && temporary ? (await import("./mcp-session.ts")).session(temporary, job.cwd) : undefined;
 let child: ChildProcess | undefined;
+let codexSession: string | undefined;
 let error = "";
 let force: NodeJS.Timeout | undefined;
 const stop = (why: string) => {
@@ -71,6 +73,11 @@ let code: number | null = null;
 let initialized = false;
 let signal: NodeJS.Signals | null = null;
 try {
+  if (job.agent && job.agent.driver !== driver) throw Error("执行器与派发记录不符");
+  if (driver === "codex") {
+    codexSession = createCodexSession(env);
+    if (!codexSession) throw Error();
+  }
   if (tools) {
     // Only a digest and tool identifiers belong in job.json. The controller
     // passes the validated definitions privately at the start handshake.
@@ -90,7 +97,7 @@ try {
     initialized = true;
     env.RONDE_MCP_SESSION = tools.token;
   }
-  if (driver) settings(driver, env, temporary, tools?.clients ?? {}, job.mcp);
+  if (driver) settings(driver, env, codexSession ?? temporary, tools?.clients ?? {}, job.mcp);
   if (!error) {
     const proc = (child = spawn(job.command[0]!, job.command.slice(1), {
       cwd: job.cwd,
@@ -118,9 +125,12 @@ try {
     });
   }
 } catch {
-  error ||= tools
-    ? "MCP 初始化失败，请核对服务器、工具白名单、凭据和执行器配置"
-    : "无法初始化执行器，请检查本机模型配置";
+  error ||=
+    driver === "codex" && !codexSession
+      ? "无法创建 Codex 隔离目录，请检查系统临时目录之外的 XDG_RUNTIME_DIR 或用户缓存目录权限"
+      : tools
+        ? "MCP 初始化失败，请核对服务器、工具白名单、凭据和执行器配置"
+        : "无法初始化执行器，请检查本机模型配置";
 } finally {
   clearTimeout(timer);
   if (force) clearTimeout(force);
@@ -129,9 +139,10 @@ try {
   tools?.close();
   if (tools?.calls.some((call) => call.status === "interrupted"))
     error ||= "MCP 工具调用未完成，请核对外部操作结果后再重试";
-  if (temporary) {
+  for (const directory of [codexSession, temporary]) {
+    if (!directory) continue;
     try {
-      rmSync(temporary, { recursive: true, force: true, maxRetries: 2 });
+      rmSync(directory, { recursive: true, force: true, maxRetries: 2 });
     } catch {
       error ||= "无法清理临时会话目录";
     }

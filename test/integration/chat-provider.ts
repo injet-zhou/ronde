@@ -1,10 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 export const model = "deepseek-v4.1-flash";
 const write = (file: string, data: unknown) => writeFileSync(file, JSON.stringify(data));
 
-export function provider(root: string, baseURL: string) {
+export function provider(root: string, baseURL: string, driver: string) {
   const home = join(root, "isolated-home");
   const pi = join(home, ".pi", "agent");
   const config = join(home, ".config");
@@ -31,7 +32,7 @@ export function provider(root: string, baseURL: string) {
       },
     },
   });
-  return {
+  const env = {
     HOME: home,
     PATH: process.env.PATH,
     LANG: "C.UTF-8",
@@ -46,6 +47,16 @@ export function provider(root: string, baseURL: string) {
     OPENCODE_DISABLE_MODELS_FETCH: "true",
     OPENCODE_DISABLE_AUTOUPDATE: "true",
   };
+  // OpenCode 2.6.6 races CREATE TABLE account_state on simultaneous first
+  // use of an empty HOME. Initialize the fixture before launching both workers.
+  if (driver === "opencode")
+    execFileSync("opencode", ["session", "list", "--standalone", "--format", "json"], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+      timeout: 10000,
+    });
+  return env;
 }
 
 export function respond(res: ServerResponse, answer: object, tool?: string) {

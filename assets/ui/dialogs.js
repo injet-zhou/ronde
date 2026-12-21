@@ -88,6 +88,7 @@ function menuContent(which) {
     return (
       (t && !t.running ? menuItem("record", "clock", "记录用时与复盘") : "") +
       (canDepend(t) ? menuItem("depend", "branch", "调整前置依赖") : "") +
+      (p.manage && t?.canConfigureAgent ? menuItem("agent", "controls", "修改执行配置") : "") +
       (canConfigureMcp(t) ? menuItem("mcp", "controls", "配置 Worker MCP") : "") +
       menuItem("audit", "verify", "核对留存证据") +
       "<hr>" +
@@ -522,6 +523,9 @@ export function dialogAction(action, el, hooks) {
     case "audit":
       audit(t);
       return;
+    case "agent":
+      if (app.project.manage && t.canConfigureAgent) agentForm(t);
+      return;
     case "mcp":
       if (canConfigureMcp(t)) mcpForm(t);
       return;
@@ -811,6 +815,66 @@ function text(data, name) {
   const value = String(data.get(name) ?? "").trim();
   if (!value) throw Error("请先填写内容。");
   return value;
+}
+function agentForm(t) {
+  const p = app.project;
+  const stages = t.agentPreview
+    .map(({ stage }) => `<option value="${h(stage)}">${h(p.stages[stage])}</option>`)
+    .join("");
+  const drivers = p.drivers.map((d) => `<option value="${h(d)}">${h(d)}</option>`).join("");
+  form(
+    "修改执行配置",
+    `
+    <label class="form-field"><span>配置层级</span>
+      <select name="stage"><option value="">任务默认</option>${stages}</select></label>
+    <label class="form-field"><span>执行器</span>
+      <select name="driver"><option value="">继承</option>${drivers}</select></label>
+    <label class="form-field"><span>模型选择</span>
+      <select name="mode">
+        <option value="inherit">继承</option><option value="default">使用驱动默认</option>
+        <option value="custom">指定模型</option>
+      </select></label>
+    <label class="form-field" id="model-setting"><span>模型标识</span><input name="model"></label>
+    <p class="hint">两项都选继承会清除该层配置。切换执行器时不继承原驱动的模型。JSON 只使用仓库配置的命令。</p>` +
+      note("保存只影响以后派发的会话，已有结果和证据会保留。"),
+    {
+      t,
+      submit: "保存配置",
+      success: "已更新执行配置",
+      values(data) {
+        const stage = data.get("stage");
+        const driver = data.get("driver");
+        const mode = data.get("mode");
+        const value = {};
+        if (driver) value.driver = driver;
+        if (mode === "custom") value.model = text(data, "model");
+        if (mode === "default") value.model = null;
+        return {
+          ...withTask(t, "agent"),
+          execution: {
+            ...(stage ? { stage } : {}),
+            value: Object.keys(value).length ? value : null,
+          },
+        };
+      },
+    },
+  );
+  const fields = $("form", modal).elements;
+  const showModel = () => {
+    fields.model.required = fields.mode.value === "custom";
+    byId("model-setting").hidden = !fields.model.required;
+  };
+  const select = () => {
+    const stage = fields.stage.value;
+    const saved = stage ? t.execution?.stages?.[stage] : t.execution?.default;
+    fields.driver.value = saved?.driver ?? "";
+    fields.mode.value = saved?.model === null ? "default" : saved?.model ? "custom" : "inherit";
+    fields.model.value = saved?.model ?? "";
+    showModel();
+  };
+  fields.stage.addEventListener("change", select);
+  fields.mode.addEventListener("change", showModel);
+  select();
 }
 function mcpForm(t) {
   const creating = !t;

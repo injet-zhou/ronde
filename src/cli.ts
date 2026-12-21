@@ -4,7 +4,9 @@ import { existsSync } from "node:fs";
 import { metrics, minutes, record } from "./metrics.ts";
 import { snapshotWriter } from "./output.ts";
 import { auditArchive, auditText } from "./audit.ts";
-import { args, help, version } from "./args.ts";
+import { previewAgents } from "./execution.ts";
+import type { Task } from "./model.ts";
+import { args, help, version, executionOption } from "./args.ts";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { initialize, load, locate } from "./config.ts";
 import { attempt, problem, messageOf } from "./errors.ts";
@@ -24,6 +26,7 @@ import { WorkerPool } from "./worker-pool.ts";
 import { authorize, mcpText, parseMcp } from "./mcp-policy.ts";
 import {
   briefText,
+  executionText,
   detail,
   overview,
   needsAttention,
@@ -225,10 +228,12 @@ const main = Effect.gen(function* () {
   }
   return yield* Effect.gen(function* () {
     const db = yield* Store;
+    const output = (t: Task) => ({ ...t, agentPreview: previewAgents(project, t) });
     const start = values.issue
       ? yield* attempt(() => ({
           id: Number(values.issue),
           create: values.new,
+          execution: executionOption(values),
           revision: values.revision ? Number(values.revision) : undefined,
           mcp: values.mcp === undefined ? undefined : authorize(project, parseMcp(values.mcp)),
         }))
@@ -244,6 +249,15 @@ const main = Effect.gen(function* () {
       const result = yield* attempt(generateReport);
       return values.json ? JSON.stringify(result, null, 2) : "本地报告  " + result.url;
     }
+    if (command === "agent")
+      return yield* attempt(() => {
+        const change = executionOption(values);
+        if (!change) throw problem("请指定 --agent、--model、--driver-default 或 --clear");
+        const t = db.configureAgent(id, change, values.revision);
+        return json
+          ? JSON.stringify(output(t), null, 2)
+          : safe("#" + id + " · " + executionText(project, t));
+      });
     if (command === "mcp")
       return yield* attempt(() => {
         const t = db.configureMcp(id, parseMcp(value), values.revision);
@@ -258,7 +272,7 @@ const main = Effect.gen(function* () {
         const tasks = db.views(values.active);
         const health = db.health();
         const content = values.json
-          ? JSON.stringify(tasks)
+          ? JSON.stringify(tasks.map(output))
           : overview(project, tasks, health, values);
         publish(content);
         if (values.report) {
@@ -340,7 +354,7 @@ const main = Effect.gen(function* () {
           }
           return values.json ? JSON.stringify(spec, null, 2) : briefText(spec);
         }
-        return values.json ? JSON.stringify(t, null, 2) : detail(t, db.health(), project);
+        return values.json ? JSON.stringify(output(t), null, 2) : detail(t, db.health(), project);
       });
     else if (command !== "status") return yield* problem("未知命令");
     const tasks = yield* attempt(() =>
@@ -352,7 +366,11 @@ const main = Effect.gen(function* () {
       const mergeScript = join(project.root, "..", "merge.mjs");
       const command = localCommand(project);
       return values.json
-        ? JSON.stringify({ root: project.root, tasks, report, mergeScript }, null, 2)
+        ? JSON.stringify(
+            { root: project.root, tasks: tasks.map(output), report, mergeScript },
+            null,
+            2,
+          )
         : [
             "离线演示 · 使用固定示例 Agent 和本地 Git 远端",
             "示例目录  " + project.root,
@@ -369,7 +387,7 @@ const main = Effect.gen(function* () {
           ].join("\n");
     }
     return values.json
-      ? JSON.stringify(tasks, null, 2)
+      ? JSON.stringify(tasks.map(output), null, 2)
       : overview(project, tasks, db.health(), values) +
           (report ? "\n\n本地报告  " + report.url : "");
   }).pipe(Effect.provide(Layer.merge(Store.layer(project), Forge.layer(project))));

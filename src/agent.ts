@@ -1,6 +1,7 @@
 import { Effect, Schema as S } from "effect";
 import { join } from "node:path";
 import { agentFor, type Project } from "./config.ts";
+import { snapshot, type ResolvedAgent, type AgentStage } from "./execution.ts";
 import { attempt, problem } from "./errors.ts";
 import { writeJson } from "./files.ts";
 import { agentCommand, agentEnvironment, fileToolsOnly, piTools } from "./harness.ts";
@@ -26,9 +27,17 @@ export const AgentInstructions =
   "Do not contact external network services, delegate, alter git state, commit, push, publish, or edit files outside the working tree. " +
   "Do not fabricate results. Use the issue's language. Return only the specified JSON.";
 
+export function sessionAgent(p: Project, t: Task, stage: AgentStage) {
+  return attempt(() => {
+    if (stage !== t.phase) throw problem("执行器阶段与任务不符");
+    return agentFor(p, t, stage);
+  });
+}
+
 export function ask<A>(
   p: Project,
   t: Task,
+  agent: ResolvedAgent,
   schema: S.Decoder<A>,
   instructions: string,
   context: Record<string, unknown> = {},
@@ -36,7 +45,6 @@ export function ask<A>(
 ) {
   return Effect.gen(function* () {
     const stage = t.phase;
-    const agent = agentFor(p, stage);
     const streamed = fileToolsOnly(agent);
     const servers = yield* attempt(() => workerServers(p, t));
     const mode = t.mcp?.mode ?? "off";
@@ -82,6 +90,7 @@ export function ask<A>(
         cwd,
         timeoutSeconds: p.timeoutSeconds,
         kind: "agent",
+        agent: snapshot(agent),
         driver: servers.length ? agent.driver : undefined,
         mcp: sessionPolicy(t, servers),
       },
@@ -113,13 +122,19 @@ export function ask<A>(
   });
 }
 
-export const assess = (p: Project, t: Task, context: Record<string, unknown>) =>
-  ask<Assessment & { mcp?: McpDecision }>(
+export const assess = Effect.fn("assess")(function* (
+  p: Project,
+  t: Task,
+  context: Record<string, unknown>,
+) {
+  const agent = yield* sessionAgent(p, t, "assess");
+  return yield* ask<Assessment & { mcp?: McpDecision }>(
     p,
     t,
+    agent,
     t.mcp?.mode === "auto" ? autoAssessmentSchema : assessmentSchema,
     "Read the original issue and relevant code, inspect what the repository can answer, and cite paths to tracked regular files from HEAD in sources. " +
-      (fileToolsOnly(agentFor(p, "assess"))
+      (fileToolsOnly(agent)
         ? 'In sources return plain repository-relative paths without line numbers, URLs or Markdown. For example: ["src/main.ts"]. '
         : "Use repository-relative paths, optionally with :line or #Lstart-Lend at actual line numbers. ") +
       "Judge goalClear and changeClear separately. Extract a draft with scope, nonGoals, each acceptance criterion, " +
@@ -133,3 +148,4 @@ export const assess = (p: Project, t: Task, context: Record<string, unknown>) =>
         : ""),
     context,
   );
+});

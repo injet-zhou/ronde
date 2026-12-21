@@ -226,6 +226,37 @@ function workerMcp(t) {
     canConfigureMcp(t) ? action("mcp", "配置 MCP", "controls", "link") : "",
   );
 }
+function execution(t) {
+  if (!t.agentPreview) return "";
+  const { stages, sourceLabels } = app.project;
+  const describe = ({ driver, model, sources, error }) =>
+    error
+      ? h(error)
+      : h(driver + "（" + sourceLabels[sources.driver] + "）") +
+        "<br>" +
+        h("模型 " + (model ?? "由驱动选择") + "（" + sourceLabels[sources.model] + "）") +
+        "<br>" +
+        h("命令来自" + sourceLabels[sources.command]);
+  const current = meta(t.agentPreview.map((a) => [stages[a.stage], describe(a)]));
+  const history = t.agentRuns?.length
+    ? meta(
+        t.agentRuns.map(({ stage, version, repair, agent }) => [
+          stages[stage] + " · v" + version + (repair ? " · 修复 " + repair : ""),
+          describe(agent),
+        ]),
+      )
+    : para("暂无留存的执行配置");
+  return more(
+    "执行配置与来源",
+    sub(
+      "当前配置",
+      current,
+      app.project.manage && t.canConfigureAgent
+        ? action("agent", "修改执行配置", "controls", "link")
+        : "",
+    ) + sub("派发历史", history),
+  );
+}
 function context(t) {
   const data = meta([
     ["分支", codeValue(t.branch)],
@@ -244,7 +275,7 @@ function context(t) {
       t.trial?.humanMinutes !== undefined ? format(t.trial.humanMinutes) + " 分钟" : "未记录",
     ],
   ]);
-  return `<div class="context">${more("运行信息", data)}
+  return `<div class="context">${execution(t)}${more("运行信息", data)}
     <div class="tail-actions">${action("record", "记录用时", "clock", "plain")}
     ${action("task-command", "终端命令", "terminal", "plain")}</div></div>`;
 }

@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { Schema as S } from "effect";
+import { executionChange } from "./execution.ts";
 import { problem } from "./errors.ts";
 
 export const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
@@ -27,6 +29,9 @@ export const help = [
   "  ronde run [--once | --watch] [--plan]  执行一轮或持续轮询，--plan 仅规划",
   "  ronde run --issue N [--new] [--mcp off|auto|名称,名称]   只派发一项，sync 也可在领取时指定 MCP",
   "  --new 仅允许首次领取该 Issue，避免覆盖已有授权。",
+  "  ronde agent N [--stage 阶段] [--agent 驱动] [--model 模型 | --driver-default] [--revision R]",
+  "  替换任务默认或单个阶段的执行配置。--clear 清除该层，--driver-default 交给驱动选模型。",
+  "  run/sync --issue N 也可指定以上选项。show N 查看各阶段来源和派发历史。",
   "  ronde mcp N off|auto|名称,名称 [--revision R]    为任务设置 Worker MCP，默认关闭",
   "  auto 仅从允许自主选择的服务器中决策，可用 auto:名称,名称 进一步限定范围。",
   "",
@@ -61,6 +66,7 @@ export const help = [
   "Ronde 不会自动合并 PR 或 MR。",
 ].join("\n");
 
+const executionFlags = ["stage", "agent", "model", "driver-default", "clear"];
 const commands: Record<string, { args: number; max?: number; flags?: string[] }> = {
   demo: { args: 0 },
   init: {
@@ -80,14 +86,26 @@ const commands: Record<string, { args: number; max?: number; flags?: string[] }>
   doctor: { args: 0 },
   repos: { args: 1, max: 2, flags: ["registry"] },
   report: { args: 0, flags: ["active"] },
+  agent: { args: 1, flags: [...executionFlags, "revision"] },
   mcp: { args: 2, flags: ["revision"] },
   sync: {
     args: 0,
-    flags: ["active", "report", "issue", "new", "mcp", "revision", "global", "registry"],
+    flags: [
+      ...executionFlags,
+      "active",
+      "report",
+      "issue",
+      "new",
+      "mcp",
+      "revision",
+      "global",
+      "registry",
+    ],
   },
   run: {
     args: 0,
     flags: [
+      ...executionFlags,
       "plan",
       "once",
       "watch",
@@ -167,6 +185,9 @@ export function args(argv: string[]) {
       "gitlab-ssh-host": { type: "string" },
       agent: { type: "string" },
       model: { type: "string" },
+      stage: { type: "string" },
+      "driver-default": { type: "boolean" },
+      clear: { type: "boolean" },
       label: { type: "string" },
       base: { type: "string" },
       verify: { type: "string" },
@@ -219,7 +240,8 @@ export function args(argv: string[]) {
   } else if (
     values.new ||
     values.mcp !== undefined ||
-    (["run", "sync"].includes(cmd) && values.revision !== undefined)
+    (["run", "sync"].includes(cmd) &&
+      (values.revision !== undefined || executionFlags.some((k) => Object.hasOwn(values, k))))
   )
     throw problem("请用 --issue 指定一个任务");
   if (values.registry !== undefined && !values.registry.trim()) throw problem("请指定注册表文件");
@@ -269,4 +291,32 @@ export function args(argv: string[]) {
   const value = rest[1] ?? "";
   if (["choose", "depend"].includes(cmd)) positive(value);
   return { command: cmd, id, value, inputs: rest.slice(1), values };
+}
+
+export function executionOption(values: ReturnType<typeof args>["values"]) {
+  const { stage, agent, model, clear, "driver-default": fallback } = values;
+  if (!executionFlags.some((k) => Object.hasOwn(values, k))) return;
+  if (
+    (clear && (agent !== undefined || model !== undefined || fallback)) ||
+    (model !== undefined && fallback)
+  )
+    throw problem("--clear 不能同时指定配置，--model 和 --driver-default 只能选一个");
+  if (!clear && agent === undefined && model === undefined && !fallback)
+    throw problem("请指定 --agent、--model、--driver-default 或 --clear");
+  try {
+    return S.decodeUnknownSync(executionChange)(
+      {
+        ...(stage !== undefined ? { stage } : {}),
+        value: clear
+          ? null
+          : {
+              ...(agent !== undefined ? { driver: agent } : {}),
+              ...(fallback || model !== undefined ? { model: fallback ? null : model } : {}),
+            },
+      },
+      { onExcessProperty: "error" },
+    );
+  } catch {
+    throw problem("请核对 Agent 阶段、执行器和模型标识");
+  }
 }

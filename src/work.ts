@@ -3,8 +3,8 @@ import { seal } from "./evidence.ts";
 import { Effect } from "effect";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { ask } from "./agent.ts";
-import { agentFor, checkGap, type Project } from "./config.ts";
+import { ask, sessionAgent } from "./agent.ts";
+import { checkGap, type Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean, commit } from "./git.ts";
 import { execute, executionStarted } from "./jobs.ts";
@@ -24,10 +24,12 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task) 
     failed(p, t, t.feedback);
     return yield* attempt(() => db.save(t, t.message));
   }
+  const agent = yield* sessionAgent(p, t, "implement");
   const { result, dir } = yield* ask(
     p,
     t,
-    agentFor(p, t.phase).driver === "codex" ? codexWorkerSchema : workerSchema,
+    agent,
+    agent.driver === "codex" ? codexWorkerSchema : workerSchema,
     "Implement the brief in this worktree. Honor the user's answers and selected direction. " +
       "Read the raw issue and repository instructions. Address the concrete feedback if supplied. " +
       "Leave edits uncommitted. Do not weaken tests or edit verificationPaths. Rule updates have a dedicated stage. The scheduler runs required checks. " +

@@ -52,7 +52,9 @@ ronde audit --json
 
 省略编号时按 Issue 编号扫描整个队列，包括已合并任务。命令以只读方式打开 SQLite，逐项读取任务的一个修订版本。运行中可能有新进展，JSON 的 `tasks[].revision` 标明本次使用的版本。命令不访问远端，不启动 Agent，不改任务、租约或 PR。
 
-核对范围是当前任务记录仍引用的仓库检查、规则提案和维护结果、独立审查与验收，包括仍用于修复的检查反馈。会核对各文件摘要、任务版本与执行记录，并对照保留的 Agent 报告。规则维护绑定的是生成候选提交时的 HEAD。正在运行的命令、旧轮次已失效的记录、规划和实现会话不计入。通过 `ronde history N` 可追查更早的目录。输出中的 `legacyReceipts` 是旧版退出记录数，这类记录只含退出码、信号和错误信息，仍核对文件摘要。
+阶段证据包括当前任务记录仍引用的仓库检查、规则提案和维护结果、独立审查与验收，以及仍用于修复的检查反馈。会核对各文件摘要、任务版本与执行记录，并对照保留的 Agent 报告。规则维护绑定的是生成候选提交时的 HEAD。正在运行的命令、旧轮次已失效的记录、规划和实现会话不计入阶段证据。通过 `ronde history N` 可追查更早的目录。输出中的 `legacyReceipts` 是旧版退出记录数，这类记录只含退出码、信号和错误信息，仍核对文件摘要。
+
+另行核对所有留有执行配置的 Agent 派发，包括规划、实现、失败和重试。逐次比对 `job.json` 的文件摘要、任务、阶段、版本、修复轮次、输入指纹以及驱动、模型与字段来源。`tasks[].dispatches` 统计核对通过的派发次数。此项核对不能代替阶段证据。
 
 - `records` 与 `files` 是核对的阶段记录和文件数。每条仓库命令单独计算。尚无证据的任务单列在 `empty` 计数中。
 - `affected` 是发现异常的任务数。查看 `tasks[].problems` 可定位阶段、原因和文件路径，输出不含原始日志。
@@ -163,7 +165,7 @@ ronde run --global --watch --max-workers 3 --report
 | `pollSeconds`       | 1–86400，默认 60                                                                                            |
 | `timeoutSeconds`    | 单次 Agent 或仓库检查的超时秒数，默认 1800                                                                  |
 | `agent`             | 默认执行器。`driver` 为 `codex`、`pi`、`opencode` 或 `json`，`command` 为程序与参数数组。前三者可选 `model` |
-| `stageAgents`       | 可选。按 [Agent 阶段](agent-protocol.md#阶段) 指定独立的执行器对象。未指定的阶段使用 `agent`                |
+| `stageAgents`       | 可选。按 [Agent 阶段](agent-protocol.md#阶段) 覆盖驱动、命令或模型。详见[继承规则](agent-protocol.md)       |
 | `mcp`               | 可选。`servers` 列出当前仓库的可信连接和工具，需在任务上单独授权。见[任务级 MCP](#任务级-mcp)。             |
 | `checks`            | 必需检查列表，每个 `name` 唯一，每个 `command` 是非空参数数组                                               |
 | `verifySkill`       | 当前仓库 `verify-xxx/SKILL.md` 的相对路径。为空时无法完成验收                                               |
@@ -256,6 +258,30 @@ GitHub 和 GitLab 的常规克隆使用远端名推送。发现自定义抓取�
 等待旧进程退出，核对配置，再执行 `ronde sync --report` 和 `ronde run` 或重新启动轮询。不会自动执行配置文件中新写入的命令。进程检查的是自身的配置路径。请避免对同一仓库同时使用不同的 `--config` 策略。
 
 读取本地记录时，如果检查策略改变或当前标签不再匹配，原先处于 `ready`、`pending` 或等待审批验证规则的任务会显示为 `paused`，JSON 中的 `recordedStatus` 保留其上次核对状态。这是查看时的提示，远端 PR 仍可能可合并。已生成的静态报告也不会自行更新。请重新同步，检查 PR 的实际状态。
+
+## 任务级执行配置
+
+```sh
+ronde sync --issue 42 --new --agent pi --model opencode-go/deepseek-v4.1-flash
+ronde agent 42 --stage review --agent codex --driver-default
+ronde show 42 --json
+ronde agent 42 --stage review --clear
+ronde run --issue 42 --stage implement --model opencode-go/deepseek-v4.1-flash
+```
+
+`agent N` 只保存配置。`sync --issue N` 和 `run --issue N` 在同步时保存，可与 `--mcp` 一起使用。指定 `--new` 要求首次领取。对已有任务可带 `--revision R`，其中 R 来自 `show N --json` 的 `revision`。记录已变更时会拒绝旧修订。工作台在管理模式提供「修改执行配置」，保存时自动核对修订。
+
+每次写入替换一层。省略 `--stage` 选择任务默认，指定时只改 `assess`、`reframe`、`sharpen`、`implement`、`review`、`maintain`、`verify` 之一。需要同时保留该层的驱动和模型时，请一并传入。`--clear` 清除整层，恢复继承。`--driver-default` 显式把模型设为 `null`，阻止继承并让驱动自行选择。
+
+任务只能选择 `codex`、`pi`、`opencode` 或仓库已配置命令的 `json`，不能提交命令或参数。模型标识可用斜线分段，每段以字母、数字或下划线开头，还可包含 `.`、`+`、`:`、`@`、`-`。`json` 不接受模型标识。切换驱动时的命令和模型选择见[继承规则](agent-protocol.md#默认执行器和阶段覆盖)。
+
+已规划或已实现的任务可以修改，已有说明、提交和证据保留。新配置用于之后派发的会话，包括重试和修复。运行中、退出记录待核对、等待规则审批、等待 CI、待合并及已合并时禁止修改。任务覆盖不改变仓库策略，也不会触发重跑。
+
+### 查询当前配置和派发历史
+
+`status` 简要提示有覆盖的任务。`show N` 和工作台「执行配置与来源」分开展示七个阶段的当前预览和派发历史。`show N --json` 中，`execution` 是任务保存的覆盖，`agentPreview` 是按当前配置解析的结果，`agentRuns[].agent` 是各次派发时的快照。每次派发的 `job.json` 保存同一份 `agent` 和实际参数数组 `command`，工作台仅公开命令来源。
+
+`sources.driver`、`sources.model`、`sources.command` 分别记录字段来源。优先级依次为 `taskStage`、`taskDefault`、`repoStage`、`repoDefault`。模型没有适用配置时显示 `model: null` 和 `sources.model: "driverDefault"`。显式回退同样不传模型参数，但来源保留指定回退的那一层。旧版任务可以直接读取，缺少快照的历史会话不补推来源。恢复中断会话时会核对原始输入和指纹，来源不符时暂停核对。
 
 ## 任务级 MCP
 

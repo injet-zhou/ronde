@@ -9,13 +9,12 @@ import type { Project } from "./config.ts";
 import { attempt, problem, type Problem } from "./errors.ts";
 import { checkoutIdentity, clean, prepare, recordedCommit } from "./git.ts";
 import { discardStale } from "./jobs.ts";
-import { invalidate, type Task } from "./model.ts";
+import { invalidate, type Task, type TaskStart } from "./model.ts";
 import { Store } from "./store.ts";
 import { RegisterChild } from "./process.ts";
 import { fresh, refreshClaim, sync } from "./sync.ts";
 import { checks, implement } from "./work.ts";
 import type { WorkerPool } from "./worker-pool.ts";
-import type { TaskStart } from "./mcp-policy.ts";
 
 const advance = Effect.fn("advance")(function* (
   p: Project,

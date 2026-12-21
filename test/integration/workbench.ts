@@ -234,6 +234,19 @@ test("a replaced rule patch cannot be viewed as approved or applied", async (t) 
   const w = await workspace(t, f.repo);
   const task = await w.get("tasks/18");
   assert.match(task.proposal.patch, /-Read README/);
+  assert.equal(task.canConfigureAgent, false);
+  assert.equal(
+    (
+      await w.post({
+        action: "agent",
+        id: 18,
+        revision: task.revision,
+        execution: { value: { driver: "pi" } },
+      })
+    ).status,
+    409,
+  );
+  assert.match(f.invoke("agent", "18", "--agent", "pi").stderr, /等待规则审批/);
   const action = { action: "approve", id: 18, revision: task.revision, token: task.proposal.token };
   assert.equal((await w.post({ ...action, token: "wrong" })).status, 409);
   writeFileSync(pending.proposal.patch, "do not show this text");
@@ -787,3 +800,56 @@ test(
     assert.equal((await closed)[0], 0);
   },
 );
+
+test("the execution editor saves a single layer, rejects command injection and shows dispatch provenance to read-only viewers", async (t) => {
+  const f = lab(t, [ticket(71)]);
+  const [planned] = JSON.parse(f.cli("run", "--plan", "--json"));
+  const w = await workspace(t, f.repo);
+  const reader = await workspace(t, f.repo, false);
+  const request = {
+    action: "agent",
+    id: 71,
+    revision: planned.revision,
+    execution: { stage: "implement", value: { driver: "pi", model: "team/small" } },
+  };
+  assert.equal((await reader.post(request)).status, 405);
+  assert.equal(
+    (await w.post({ ...request, execution: { value: { driver: "pi", command: ["untrusted"] } } }))
+      .status,
+    409,
+  );
+  assert.equal(
+    (await w.post({ ...request, execution: { value: { model: "wrong-for-json" } } })).status,
+    409,
+  );
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  const errors = watchPage(page, w.origin);
+  await page.goto(w.origin);
+  const summary = page.getByText("执行配置与来源", { exact: true });
+  await summary.click();
+  await page.getByRole("button", { name: "修改执行配置" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("配置层级").selectOption("implement");
+  await dialog.getByLabel("执行器").selectOption("pi");
+  await dialog.getByLabel("模型选择").selectOption("custom");
+  await dialog.getByLabel("模型标识").fill("team/small");
+  await dialog.getByRole("button", { name: "保存配置" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await w.post(request)).status, 409);
+  const after = await reader.get("tasks/71");
+  assert.equal(after.execution.stages.implement.model, "team/small");
+  assert.equal(after.agentRuns[0].agent.driver, "json");
+  assert.equal(after.agentPreview.length, 7);
+  assert.ok(!JSON.stringify(after).includes("agent.mjs"));
+  assert.deepEqual(errors, []);
+  const view = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  await view.goto(reader.origin);
+  await view.getByText("执行配置与来源", { exact: true }).click();
+  assert.match(
+    await view.locator("#detail-body").innerText(),
+    /team\/small（任务阶段）[\s\S]*派发历史[\s\S]*json（仓库默认）/,
+  );
+  assert.equal(await view.locator("[data-do=agent]").count(), 0);
+});

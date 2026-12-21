@@ -19,6 +19,14 @@ import {
   syncWarning,
 } from "./presentation.ts";
 import { readLedger, type Projection } from "./store.ts";
+import {
+  agentStage,
+  driver,
+  canConfigureAgent,
+  previewAgents,
+  repositoryAgent,
+  sourceLabels,
+} from "./execution.ts";
 import { disabled, mcpText, publicServer } from "./mcp-policy.ts";
 
 const excerpt = (value?: string) => value && safe(value).slice(0, 600);
@@ -156,11 +164,14 @@ export function configuration(p: Project) {
       allowAuto: !!server.allowAuto,
     })),
     model: p.agent.model,
-    stageAgents: Object.entries(p.stageAgents ?? {}).map(([stage, { driver, model }]) => ({
-      stage,
-      driver,
-      model,
-    })),
+    drivers: driver.literals,
+    sourceLabels,
+    stageAgents: agentStage.literals
+      .filter((stage) => p.stageAgents?.[stage])
+      .map((stage) => {
+        const { driver, model } = repositoryAgent(p, stage);
+        return { stage, driver, model };
+      }),
     maxWorkers: p.maxWorkers,
     maxRepairs: p.maxRepairs,
     pollSeconds: p.pollSeconds,
@@ -310,6 +321,15 @@ export function readTask(p: Project, id: number) {
     confirmed: t.confirmed,
     message: t.recovery ? recoveryHelp[t.recovery] : safe(t.message),
     recordedStatus: t.recordedStatus,
+    execution: t.execution,
+    agentPreview: previewAgents(p, t),
+    agentRuns: t.agentRuns?.map(({ stage, version, repair, agent }) => ({
+      stage,
+      version,
+      repair,
+      agent,
+    })),
+    canConfigureAgent: !t.running && !t.recordedStatus && canConfigureAgent(t),
     mcp: t.mcp ?? disabled,
     mcpText: mcpText(t.mcp),
     mcpRuns: t.mcpRuns?.map(({ driver, policy, calls, initialized }) => ({

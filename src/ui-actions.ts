@@ -12,6 +12,7 @@ import { record, minutes } from "./metrics.ts";
 import { safe } from "./presentation.ts";
 import { Store, readLedger } from "./store.ts";
 import type { WorkerPool } from "./worker-pool.ts";
+import { executionChange } from "./execution.ts";
 import { authorize, mcpRequest, setGrant } from "./mcp-policy.ts";
 
 // This is an operator API, not a command line. No command strings,
@@ -23,6 +24,7 @@ const task = { id: positive, revision: nonnegative };
 const decision = { ...task, added: S.optionalKey(S.String) };
 const plan = { ...decision, version: positive };
 const actions = S.Union([
+  S.Struct({ action: S.Literal("agent"), ...task, execution: executionChange }),
   S.Struct({ action: S.Literal("mcp"), ...task, mcp: mcpRequest }),
   S.Struct({ action: S.Literal("choose"), ...plan, index: positive }),
   S.Struct({
@@ -77,6 +79,11 @@ function perform(p: Project, a: typeof actions.Type) {
   const id = a.id;
   const added = "added" in a && a.added !== undefined ? minutes(a.added) : undefined;
   switch (a.action) {
+    case "agent":
+      return Effect.gen(function* () {
+        const db = yield* Store;
+        yield* attempt(() => db.configureAgent(id, a.execution, rev));
+      });
     case "mcp":
       return Effect.gen(function* () {
         const db = yield* Store;

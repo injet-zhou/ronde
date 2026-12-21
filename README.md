@@ -182,6 +182,21 @@ Pi 和 OpenCode 默认使用独立的文件工具会话，仅实现和规则维�
 
 通用 Skill 来自 [injet-zhou/pstack-forked](skills/README.md)，安装包内附固定版本，运行时无需下载。仓库在基线提交里提供的同名 Skill 仍优先，项目验收继续使用仓库自己的 `verify-xxx`。
 
+### 为单项任务选择执行器和模型
+
+例如，让 #42 默认用 Pi，审查时交给 Codex 自行选模型。
+
+```sh
+ronde sync --issue 42 --new --agent pi --model opencode-go/deepseek-v4.1-flash
+ronde agent 42 --stage review --agent codex --driver-default
+ronde show 42
+ronde run --issue 42
+```
+
+各字段按任务阶段、任务默认、仓库阶段、仓库默认的顺序取值。切换驱动会中断模型继承。任务只能选择驱动和模型，命令由仓库配置或内置驱动提供。修改只影响之后派发的会话。
+
+在工作台任务详情展开「执行配置与来源」，可对照当前预览和历次派发。管理模式允许修改。用 `ronde agent 42 --stage review --clear` 可以在允许编辑时清除审查阶段的覆盖。详见[任务级执行配置](docs/operations.md#任务级执行配置)。
+
 ### 为单项任务开启 MCP
 
 在目标仓库的本机配置中加入可信服务。以下片段使用仓库附带的[只读示例](examples/readme-mcp.mjs)，请把脚本路径换成你安装的绝对路径。

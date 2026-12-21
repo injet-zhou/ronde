@@ -1,8 +1,79 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { enableVerify, lab, local, ticket } from "./fixture.ts";
+
+test(
+  "Linux Codex isolates profiles outside temp, cleans failed sessions and refuses unsafe roots",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const f = local(t, [ticket(18)]);
+    const runtime = join(f.root, "runtime");
+    const tmp = join(f.root, "tmp");
+    const home = join(f.root, "home");
+    const cache = join(home, ".cache");
+    for (const path of [runtime, tmp, home]) mkdirSync(path, { mode: 0o700 });
+    Object.assign(f.env, {
+      TMPDIR: tmp,
+      HOME: home,
+      XDG_RUNTIME_DIR: runtime,
+      CODEX_HOME: join(home, ".codex"),
+    });
+    delete f.env.XDG_CACHE_HOME;
+    const script = join(f.root, "inspect.mjs");
+    writeFileSync(
+      script,
+      `
+    import {readFileSync,statSync} from "node:fs";
+    import {join,dirname} from "node:path";
+    const profile=process.env.CODEX_HOME;
+    const mode=dir=>statSync(dir).mode & 0o777;
+    console.log(JSON.stringify({profile,mode:mode(profile),parent:mode(dirname(profile)),
+      config:readFileSync(join(profile,"config.toml"),"utf8")}));
+    process.exitCode=42;
+  `,
+    );
+    f.configure({ agent: { driver: "codex", command: [process.execPath, script] } });
+    const run = () => {
+      const [task] = JSON.parse(f.cli("run", "--plan", "--json"));
+      assert.equal(task.status, "incomplete", task.message);
+      assert.equal(task.pending, undefined);
+      return task.agentRuns.at(-1).dir;
+    };
+    const inspect = (root: string) => {
+      const dir = run();
+      const record = JSON.parse(readFileSync(join(dir, "stdout.log"), "utf8"));
+      assert.equal(resolve(record.profile, "../.."), root);
+      assert.equal(record.mode, 0o700);
+      assert.equal(record.parent, 0o700);
+      assert.match(record.config, /^approval_policy = "never"$/m);
+      assert.equal(existsSync(dirname(record.profile)), false);
+      f.cli("retry", "18");
+    };
+    inspect(runtime);
+    chmodSync(runtime, 0o755);
+    inspect(cache);
+    f.env.XDG_RUNTIME_DIR = join(f.root, "alias");
+    symlinkSync(tmp, f.env.XDG_RUNTIME_DIR);
+    f.env.XDG_CACHE_HOME = join(f.root, "cache");
+    inspect(f.env.XDG_CACHE_HOME);
+    f.env.XDG_CACHE_HOME = tmp;
+    const dir = run();
+    assert.equal(existsSync(join(dir, "command.json")), false);
+    assert.match(
+      JSON.parse(readFileSync(join(dir, "exit.json"), "utf8")).error,
+      /Codex.*XDG_RUNTIME_DIR/,
+    );
+  },
+);
 
 test("Codex uses ephemeral sessions, strict schemas, scoped writes and JSONL token accounting", (t) => {
   const f = local(t, [ticket(17)]);

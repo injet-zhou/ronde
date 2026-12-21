@@ -4,6 +4,7 @@ import { existsSync, lstatSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import type { AgentStage } from "./execution.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { artifacts, reportFiles } from "./evidence.ts";
@@ -11,7 +12,7 @@ import { checksum, readText } from "./files.ts";
 import { current, type Binding, type CheckItem, type RuleProposal, type Task } from "./model.ts";
 import { validCalls } from "./mcp-policy.ts";
 
-type Stage = "check" | "maintain" | "review" | "verify" | "implement";
+type Stage = "check" | AgentStage;
 type RecordSource =
   | CheckItem
   | RuleProposal
@@ -23,6 +24,7 @@ type Summary = {
   revision: number;
   version: number;
   records: number;
+  dispatches: number;
   legacyReceipts: number;
   files: number;
   mcp?: Array<{
@@ -46,6 +48,7 @@ async function inspect(p: Project, number: number, t: Task) {
     revision: t.revision,
     version: t.version,
     records: 0,
+    dispatches: 0,
     legacyReceipts: 0,
     files: 0,
     problems: [],
@@ -53,15 +56,41 @@ async function inspect(p: Project, number: number, t: Task) {
   const root = join(p.data, "evidence", String(number));
   const complete = t.status === "ready" || (t.status === "done" && !t.mergeWarning);
   const checks = new Set<string>();
+  function validDirectory(dir: string) {
+    return (
+      dirname(dir) === root &&
+      [dirname(root), root, dir].every((path) => lstatSync(path).isDirectory())
+    );
+  }
+  // Dispatch records include planning, failed attempts and superseded runs.
+  // They are not verdicts and cannot satisfy any evidence gate.
+  for (const run of t.agentRuns ?? []) {
+    const file = join(run.dir, "job.json");
+    try {
+      if (!validDirectory(run.dir) || (await checksum(file)) !== run.jobHash) throw Error();
+      const job = JSON.parse(readText(file, 32 * 1024 * 1024));
+      if (
+        job.repo !== repositoryKey(p) ||
+        job.issue !== number ||
+        job.kind !== "agent" ||
+        job.stage !== run.stage ||
+        job.key !== run.key ||
+        job.version !== run.version ||
+        job.repair !== run.repair ||
+        !isDeepStrictEqual(job.agent, run.agent)
+      )
+        throw Error();
+      result.dispatches++;
+    } catch {
+      result.problems.push({ stage: run.stage, file, reason: "执行配置或来源与派发记录不符" });
+    }
+  }
   async function examine(stage: Stage, source: RecordSource, binding?: Binding) {
     const { dir, evidence } = source;
     const issue = (reason: string, file?: string) => result.problems.push({ stage, reason, file });
     result.records++;
     try {
-      if (
-        dirname(dir) !== root ||
-        ![dirname(root), root, dir].every((path) => lstatSync(path).isDirectory())
-      ) {
+      if (!validDirectory(dir)) {
         issue("取证目录与本任务不符", dir);
         return;
       }
@@ -279,6 +308,7 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
 export function auditText(r: Effect.Success<ReturnType<typeof auditArchive>>) {
   return [
     "本地证据核对 · " + r.repo + " · " + r.records + " 份记录 · " + r.files + " 个文件",
+    "已核对 " + r.tasks.reduce((n, t) => n + t.dispatches, 0) + " 次 Agent 派发配置",
     ...r.tasks.flatMap(
       (t) =>
         t.mcp?.map(

@@ -36,7 +36,6 @@ export type McpRequest = typeof mcpRequest.Type;
 export type McpDecision = { servers: readonly string[]; reason: string };
 export type McpGrant = McpRequest & { policy?: string; decision?: McpDecision };
 export const disabled: McpGrant = { mode: "off", servers: [] };
-export type TaskStart = { id: number; mcp?: McpGrant; revision?: number; create?: boolean };
 
 const normalized = (value: string) => value.replaceAll(/[^a-zA-Z0-9_]/g, "_").toLowerCase();
 export function secretNames(server: McpServer) {

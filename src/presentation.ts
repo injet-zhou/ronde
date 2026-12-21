@@ -7,6 +7,13 @@ import type { Project } from "./config.ts";
 import type { metrics } from "./metrics.ts";
 import type { SyncHealth, Task, TaskView as View } from "./model.ts";
 import { requirements, type Brief } from "./protocol.ts";
+import {
+  agentStage,
+  previewAgent,
+  previewAgents,
+  sourceLabels,
+  type AgentSnapshot,
+} from "./execution.ts";
 import { mcpRunText, mcpText } from "./mcp-policy.ts";
 
 export const statuses = {
@@ -199,6 +206,19 @@ export function overview(
     );
   for (const t of tasks) {
     lines.push("", title(t));
+    if (t.execution) {
+      const active = t.agentRuns?.find((run) => run.dir === t.pending?.dir)?.agent;
+      const stage = agentStage.literals.find((s) => s === t.phase);
+      const agent = active ?? (stage && previewAgent(project, t, stage));
+      lines.push(
+        "    任务执行配置 · " +
+          (agent
+            ? "error" in agent
+              ? agent.error
+              : [agent.driver, agent.model ?? "驱动默认"].join(" · ")
+            : "详见 ronde show " + t.issue.number),
+      );
+    }
     if (t.pull)
       lines.push(
         "    " +
@@ -254,6 +274,42 @@ export function briefText(spec: Brief) {
   return safe(lines.join("\n"));
 }
 
+function agentText({ driver, model, sources }: AgentSnapshot) {
+  return (
+    driver +
+    "（" +
+    sourceLabels[sources.driver] +
+    "） · 命令来自" +
+    sourceLabels[sources.command] +
+    " · 模型 " +
+    (model ?? "由驱动选择") +
+    "（" +
+    sourceLabels[sources.model] +
+    "）"
+  );
+}
+
+export function executionText(p: Project, t: Task) {
+  return [
+    "当前执行配置 · 修订 " + t.revision,
+    ...previewAgents(p, t).map(
+      (a) => stages[a.stage] + " (" + a.stage + ")  " + ("error" in a ? a.error : agentText(a)),
+    ),
+    "派发历史",
+    ...(t.agentRuns?.map(
+      ({ stage, version, repair, agent, dir }) =>
+        stages[stage] +
+        " · v" +
+        version +
+        (repair ? " · 修复 " + repair : "") +
+        "  " +
+        agentText(agent) +
+        "\n    " +
+        dir,
+    ) ?? ["暂无留存的执行配置"]),
+  ].join("\n");
+}
+
 export function detail(t: View, health: SyncHealth, p: Project) {
   const lines = [
     ...(health.failedSince ? [syncWarning(health)] : []),
@@ -291,6 +347,7 @@ export function detail(t: View, health: SyncHealth, p: Project) {
     if (t.pending.timeoutSeconds) lines.push("时限    " + t.pending.timeoutSeconds + " 秒");
     lines.push("执行    " + t.pending.dir);
   }
+  lines.push("", executionText(p, t));
   if (t.spec) lines.push("", briefText(t.spec));
   else lines.push("", "原始 Issue", t.original.title, t.original.body);
   for (const action of dependencyActions(t))

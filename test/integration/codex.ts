@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -38,7 +38,22 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
         risks: [],
         gaps: [],
       };
-      if (request.stage === "assess") return reply(assessment);
+      if (request.stage === "assess") {
+        if (iteration === 1) return shell("git rev-parse HEAD && cat README.md");
+        if (iteration === 2) {
+          const read = body.input.findLast(
+            (i: { type: string }) => i.type === "function_call_output",
+          );
+          assert.ok(read.output.includes(request.head), read.output);
+          assert.match(read.output, /initial/);
+          return shell("printf forbidden > README.md");
+        }
+        assert.equal(
+          readFileSync(join(f.root, ".ronde", "project", "issue-83", "README.md"), "utf8"),
+          "initial\n",
+        );
+        return reply(assessment);
+      }
       if (request.stage === "implement") {
         if (iteration === 1) return shell("printf 'item 83\\n' >> README.md");
         assert.equal(
@@ -72,9 +87,11 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
       throw new Error("unexpected stage " + request.stage);
     },
   );
+  const runtime = join(f.root, "runtime");
+  mkdirSync(runtime, { mode: 0o700 });
   const result = await promisify(execFile)(process.execPath, [entrypoint, "run", "--json"], {
     cwd: f.repo,
-    env,
+    env: { ...env, XDG_RUNTIME_DIR: runtime },
     timeout: 45000,
   });
   assert.deepEqual(unexpected, []);
@@ -85,9 +102,23 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
       t.diagnostic(readFileSync(join(dir, item, "stderr.log"), "utf8").slice(-1000));
   }
   assert.equal(task.status, "ready", task.message);
-  assert.deepEqual(calls, ["assess", "implement", "implement", "review", "verify"]);
+  assert.deepEqual(calls, [
+    "assess",
+    "assess",
+    "assess",
+    "implement",
+    "implement",
+    "review",
+    "verify",
+  ]);
+  assert.deepEqual(readdirSync(runtime), []);
+  for (const { dir } of task.agentRuns)
+    assert.doesNotMatch(
+      readFileSync(join(dir, "stderr.log"), "utf8"),
+      /Cannot create Codex helper binaries|ask a human for approval|approval request failed/,
+    );
   assert.equal(f.git("show", task.head + ":README.md"), "initial\nitem 83");
-  assert.equal(task.tokens, 29 * 5);
+  assert.equal(task.tokens, 29 * calls.length);
   assert.equal(task.unknownUsage, 0);
   assert.equal(task.spec.goal, "Record item 83");
 });

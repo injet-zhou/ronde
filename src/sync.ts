@@ -3,7 +3,7 @@ import { ciVerdict, sameCiEvidence, unavailableChecks } from "./ci.ts";
 import { audit } from "./evidence.ts";
 import { Effect } from "effect";
 import type { Project } from "./config.ts";
-import { attempt, problem, type Problem } from "./errors.ts";
+import { attempt, problem, Problem } from "./errors.ts";
 import { Forge } from "./forge.ts";
 import { digest } from "./files.ts";
 import { observedHead, ensureBase, fetchBase, remoteBase, validateRemote } from "./git.ts";
@@ -20,12 +20,14 @@ import {
   type Issue,
   invalidate,
   type Task,
+  type TaskStart,
   type Pull,
   type Snapshot,
 } from "./model.ts";
 import { RegisterChild } from "./process.ts";
 import { Store } from "./store.ts";
-import { disabled, mcpText, setGrant, type TaskStart } from "./mcp-policy.ts";
+import { setExecution, changeText } from "./execution.ts";
+import { disabled, mcpText, setGrant } from "./mcp-policy.ts";
 
 // A user can merge directly between polls, including after a push that the
 // orchestrator never saw. Preserve the fact of the merge without claiming
@@ -293,9 +295,16 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
     for (const issue of snapshot.issues.values()) {
       if (!eligible(p, issue) || revisions.has(issue.number)) continue;
       if (start?.id === issue.number && start.revision !== undefined) continue;
-      const added = db.ingest(issue, issue.number === start?.id ? start.mcp : undefined);
-      if (issue.number === start?.id) created = added;
-      revisions.set(issue.number, 0);
+      const options = issue.number === start?.id ? start : undefined;
+      try {
+        const added = db.ingest(issue, options);
+        if (options) created = added;
+        revisions.set(issue.number, 0);
+      } catch (error) {
+        // Invalid intake overrides roll back that insert, not a successful poll.
+        if (!options?.execution || !(error instanceof Problem)) throw error;
+        rejected = error;
+      }
     }
   });
   for (const [n, revision] of revisions) {
@@ -325,17 +334,30 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
                     rejected = problem("任务记录已变更，请刷新后重试");
                     return Effect.void;
                   }
-                  if (!start.mcp) return Effect.void;
-                  // Grant while holding the same observation lease. A local
-                  // rejection does not make an otherwise good poll an outage.
-                  const grant = start.mcp;
-                  return attempt(() => setGrant(t, grant)).pipe(
+                  const { mcp, execution } = start;
+                  if (!mcp && !execution) return Effect.void;
+                  // Both edits share the observation lease and one revision.
+                  // A local rejection does not make a good poll an outage.
+                  return attempt(() => {
+                    p.assertConfig();
+                    if (execution) setExecution(p, t, execution);
+                    if (mcp) setGrant(t, mcp);
+                  }).pipe(
                     Effect.matchEffect({
                       onFailure: (error) =>
                         Effect.sync(() => {
                           rejected = error;
                         }),
-                      onSuccess: () => attempt(() => db.save(t, "用户配置 " + mcpText(t.mcp))),
+                      onSuccess: () =>
+                        attempt(() =>
+                          db.save(
+                            t,
+                            "用户配置 " +
+                              [mcp && mcpText(mcp), execution && changeText(execution)]
+                                .filter(Boolean)
+                                .join(" · "),
+                          ),
+                        ),
                     }),
                   );
                 }),
@@ -350,7 +372,7 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
         }),
     );
   }
-  if (start && !observed.has(start.id))
+  if (start && !rejected && !observed.has(start.id))
     rejected = problem("未能领取指定的任务，请核对标签、任务修订和运行状态");
   yield* attempt(p.assertConfig);
   return { observed, base, rejected };

@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
-import { join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import type { TestContext } from "node:test";
 
 function events(res: ServerResponse, n: number, answer: unknown, tool?: object) {
@@ -75,6 +75,9 @@ export async function offlineCodex(t: TestContext, root: string, route: Route) {
   const home = join(root, "agent-home");
   const codex = join(home, ".codex");
   mkdirSync(codex, { recursive: true });
+  // Keep the isolated HOME outside this fixture's system temp directory.
+  const tmp = join(root, "tmp");
+  mkdirSync(tmp, { mode: 0o700 });
   const calls: string[] = [];
   const unexpected: string[] = [];
   const server = createServer(async (req, res) => {
@@ -165,8 +168,12 @@ enabled = false
     calls,
     unexpected,
     env: {
-      PATH: process.env.PATH,
+      // A service has no parent Codex session supplying sandbox helpers.
+      PATH: process.env.PATH?.split(delimiter)
+        .filter((path) => !basename(path).startsWith("codex-arg0"))
+        .join(delimiter),
       HOME: home,
+      TMPDIR: tmp,
       CODEX_HOME: codex,
       TERM: "dumb",
       RONDE_TOKEN: "ronde-test",

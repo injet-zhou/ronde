@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { writePrivate } from "./files.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ask, assess } from "./agent.ts";
+import { ask, assess, sessionAgent } from "./agent.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean } from "./git.ts";
@@ -182,6 +182,7 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
     const { result } = yield* ask(
       p,
       t,
+      yield* sessionAgent(p, t, "reframe"),
       reframeSchema,
       "Apply the supplied reframe skill to the issue and actual repository. Read only. " +
         "Use local evidence only, omit external citations. Identify the page or entry point in page, " +
@@ -206,6 +207,7 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
     const { result } = yield* ask(
       p,
       t,
+      yield* sessionAgent(p, t, "sharpen"),
       sharpenSchema,
       "Apply the supplied sharpen skill. Read only. " +
         "Keep the existing scope and behavior. Put the refined task and testable criteria in draft. " +

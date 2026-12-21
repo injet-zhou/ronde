@@ -12,9 +12,18 @@ import {
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changesSince } from "./changes.ts";
-import { agentFor, type Project } from "./config.ts";
+import { agentStage } from "./execution.ts";
+import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
-import { checksum, digest, jsonText, readText, writeJson } from "./files.ts";
+import {
+  checksum,
+  digest,
+  digestText,
+  jsonText,
+  readText,
+  writeJson,
+  writePrivate,
+} from "./files.ts";
 import { abandonPending, type Task } from "./model.ts";
 import { runProcess } from "./process.ts";
 import type { Job } from "./runner.ts";
@@ -128,13 +137,21 @@ export function executionStarted(t: Task) {
 export const execute = Effect.fn("jobs.execute")(function* (
   p: Project,
   t: Task,
-  job: Job,
+  request: Job,
   input: string,
   { schema, checkName, servers }: { schema?: unknown; checkName?: string; servers?: McpServer[] },
 ) {
   const db = yield* Store;
   const number = t.issue.number;
-  const driver = job.kind === "agent" ? agentFor(p, t.phase).driver : undefined;
+  const { agent, ...legacy } = request;
+  const driver = agent?.driver;
+  const pending = t.pending;
+  const prior = pending && t.agentRuns?.find((run) => run.dir === pending.dir);
+  // Older pending jobs have no snapshot. Rebuild exactly their original
+  // bytes and key, and never synthesize historical provenance for them.
+  const oldFormat = !!pending && !t.agentRuns && !t.execution;
+  const job = oldFormat ? legacy : request;
+  const repair = t.repairs + (t.phase === "implement" && t.feedback ? 1 : 0);
   const meta = {
     repo: repositoryKey(p),
     issue: number,
@@ -143,6 +160,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
     base: t.base,
     head: t.head,
     repairs: t.repairs,
+    ...(agent && !oldFormat ? { repair } : {}),
   };
   const key = digest([job, input, schema, meta]);
   const resuming = !!t.pending;
@@ -152,8 +170,11 @@ export const execute = Effect.fn("jobs.execute")(function* (
     key,
     command:
       schema && driver === "codex"
-        ? job.command.map((arg) =>
-            arg === "schema.json" || arg === "answer.json" ? join(path, arg) : arg,
+        ? job.command.map((arg, i) =>
+            (arg === "schema.json" && job.command[i - 1] === "--output-schema") ||
+            (arg === "answer.json" && job.command[i - 1] === "-o")
+              ? join(path, arg)
+              : arg,
           )
         : job.command,
   });
@@ -162,12 +183,23 @@ export const execute = Effect.fn("jobs.execute")(function* (
     return problem("上次执行记录无法核对，已保留现场，请先检查 " + dir + " · " + String(why));
   };
   const dir = yield* attempt(() => {
-    if (t.pending) {
-      const { dir } = t.pending;
+    if (pending) {
+      const { dir } = pending;
       try {
+        const expected = jsonText(record(dir));
         if (
-          t.pending.key !== key ||
-          readText(join(dir, "job.json")) !== jsonText(record(dir)) ||
+          pending.key !== key ||
+          pending.kind !== job.kind ||
+          (pending.driver !== undefined && pending.driver !== driver) ||
+          (agent && !oldFormat && !prior) ||
+          (prior &&
+            (prior.key !== key ||
+              prior.stage !== t.phase ||
+              prior.version !== t.version ||
+              prior.repair !== repair ||
+              !isDeepStrictEqual(prior.agent, agent) ||
+              prior.jobHash !== digestText(expected))) ||
+          readText(join(dir, "job.json")) !== expected ||
           readText(join(dir, "input")) !== input ||
           (schema && readText(join(dir, "schema.json")) !== jsonText(schema))
         )
@@ -183,7 +215,19 @@ export const execute = Effect.fn("jobs.execute")(function* (
     const path = mkdtempSync(join(parent, Date.now() + "-" + t.phase + "-"));
     writeFileSync(join(path, "input"), input, { mode: 0o600 });
     if (schema) writeJson(join(path, "schema.json"), schema);
-    writeJson(join(path, "job.json"), record(path));
+    const descriptor = jsonText(record(path));
+    writePrivate(join(path, "job.json"), descriptor);
+    if (agent) {
+      (t.agentRuns ??= []).push({
+        stage: Schema.decodeUnknownSync(agentStage)(t.phase),
+        version: t.version,
+        repair,
+        dir: path,
+        key,
+        jobHash: digestText(descriptor),
+        agent,
+      });
+    }
     t.pending = {
       dir: path,
       key,
@@ -220,8 +264,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
     yield* Effect.acquireUseRelease(
       attempt(() => openSync(join(dir, "supervisor.log"), "a", 0o600)),
       (outputFd) =>
-        // The driver is also in the pending lease. Pass it as a runtime
-        // argument so off-mode recovery keeps the pre-MCP job digest.
+        // Older off-mode descriptors carry the driver only in the pending lease.
         runProcess([process.execPath, runner, dir, ...(driver ? [driver] : [])], {
           cwd: dir,
           input:

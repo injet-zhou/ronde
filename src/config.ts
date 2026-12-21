@@ -7,17 +7,20 @@ import { digest } from "./files.ts";
 import { lineOutput } from "./process.ts";
 import { problem } from "./errors.ts";
 import { gitlabInstance, gitlabSettings, gitlabSshHost } from "./hosting.ts";
-import type { Task } from "./model.ts";
+import { agentStage, driver, model, repositoryAgent, validateAgentModel } from "./execution.ts";
 import { mcpPolicy, validateCatalog } from "./mcp-policy.ts";
 import { withoutMcpEnvironment } from "./harness.ts";
+
+export { agentFor } from "./execution.ts";
 
 export const text = S.String.check(S.isPattern(/\S/));
 const positive = S.Int.check(S.isBetween({ minimum: 1, maximum: 86400 }));
 const command = S.NonEmptyArray(text.check(S.isPattern(/^[^\0]*$/)));
-const agentSchema = S.Struct({
-  driver: S.Literals(["codex", "pi", "opencode", "json"]),
-  command,
-  model: S.optionalKey(text.check(S.isPattern(/^(?!-)[^\s\x00-\x1f]+$/))),
+const agentSchema = S.Struct({ driver, command, model: S.optionalKey(model) });
+const stageSchema = S.Struct({
+  driver: S.optionalKey(driver),
+  command: S.optionalKey(command),
+  model: S.optionalKey(model),
 });
 export type AgentConfig = typeof agentSchema.Type;
 const configSchema = S.Struct({
@@ -34,17 +37,7 @@ const configSchema = S.Struct({
   timeoutSeconds: positive,
   agent: agentSchema,
   mcp: S.optionalKey(mcpPolicy),
-  stageAgents: S.optionalKey(
-    S.Struct({
-      assess: S.optionalKey(agentSchema),
-      reframe: S.optionalKey(agentSchema),
-      sharpen: S.optionalKey(agentSchema),
-      implement: S.optionalKey(agentSchema),
-      review: S.optionalKey(agentSchema),
-      maintain: S.optionalKey(agentSchema),
-      verify: S.optionalKey(agentSchema),
-    }),
-  ),
+  stageAgents: S.optionalKey(S.Record(agentStage, S.optionalKey(stageSchema))),
   checks: S.Array(
     S.Struct({
       name: text,
@@ -63,10 +56,6 @@ const configSchema = S.Struct({
   requiredContexts: S.optionalKey(S.Array(text)),
 });
 export type Config = typeof configSchema.Type;
-export function agentFor(p: Config, stage: Task["phase"]): AgentConfig {
-  if (stage === "check" || stage === "publish" || stage === "gate") return p.agent;
-  return p.stageAgents?.[stage] ?? p.agent;
-}
 export type Project = Config & {
   root: string;
   data: string;
@@ -110,10 +99,8 @@ function readPolicy(raw: unknown, root: string): Config {
     throw error;
   }
   if (policy.mcp) validateCatalog(policy.mcp.servers);
-  for (const agent of [policy.agent, ...Object.values(policy.stageAgents ?? {})]) {
-    if (agent.driver === "json" && agent.model)
-      throw problem("自定义 JSON 执行器请在 command 中指定模型");
-  }
+  validateAgentModel(policy.agent);
+  for (const stage of agentStage.literals) repositoryAgent(policy, stage);
   if (
     policy.forge !== "gitlab" &&
     (policy.repo.split("/").length !== 2 ||
@@ -163,6 +150,13 @@ export function checkGap(p: Config) {
 }
 
 function policyKey(p: Config) {
+  // Only old policies whose stage now inherits a previously omitted model
+  // need a new key. Unchanged policies can still recover old receipts.
+  const inheritsStageModel =
+    p.agent.model &&
+    Object.values(p.stageAgents ?? {}).some(
+      (a) => a?.driver === p.agent.driver && a.model === undefined,
+    );
   return digest([
     p.base,
     p.remote,
@@ -171,7 +165,8 @@ function policyKey(p: Config) {
     ...(p.gitlabSshHost ? [p.gitlabSshHost] : []),
     p.agent.driver,
     p.agent.command,
-    ...(p.agent.model ? [p.agent.model] : []),
+    ...(p.agent.model !== undefined ? [p.agent.model] : []),
+    ...(inheritsStageModel ? ["inherit-stage-model"] : []),
     ...(p.stageAgents ? [p.stageAgents] : []),
     ...(p.mcp ? [p.mcp] : []),
     p.checks,
