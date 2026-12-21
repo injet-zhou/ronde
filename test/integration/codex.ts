@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -11,10 +11,11 @@ import { offlineCodex } from "./provider.ts";
 test("the installed Codex CLI delivers a checked patch and independent reports using an isolated offline provider", async (t) => {
   const f = local(t, [ticket(83)], { timeoutSeconds: 30, checks: green });
   enableVerify(f);
+  const reviewDenial = "Offline reviewer declined this test request.";
   const { env, calls, unexpected } = await offlineCodex(
     t,
     f.root,
-    ({ request, body, iteration, reply, shell }) => {
+    ({ request, body, iteration, reply, shell, tool }) => {
       assert.equal(request.issue.number, 83);
       const assessment = {
         goalClear: true,
@@ -40,18 +41,26 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
       };
       if (request.stage === "assess") {
         if (iteration === 1) return shell("git rev-parse HEAD && cat README.md");
+        const last = body.input.findLast(
+          (i: { type: string }) => i.type === "function_call_output",
+        );
         if (iteration === 2) {
-          const read = body.input.findLast(
-            (i: { type: string }) => i.type === "function_call_output",
-          );
-          assert.ok(read.output.includes(request.head), read.output);
-          assert.match(read.output, /initial/);
+          assert.ok(last.output.includes(request.head), last.output);
+          assert.match(last.output, /initial/);
           return shell("printf forbidden > README.md");
         }
         assert.equal(
           readFileSync(join(f.root, ".ronde", "project", "issue-83", "README.md"), "utf8"),
           "initial\n",
         );
+        if (iteration === 3)
+          return tool("exec_command", {
+            cmd: "cat README.md",
+            login: false,
+            sandbox_permissions: "require_escalated",
+            justification: "Exercise automatic review in the local fixture?",
+          });
+        assert.ok(last.output.includes(reviewDenial), last.output);
         return reply(assessment);
       }
       if (request.stage === "implement") {
@@ -86,6 +95,13 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
       }
       throw new Error("unexpected stage " + request.stage);
     },
+    reviewDenial,
+  );
+  const config = join(env.CODEX_HOME, "config.toml");
+  writeFileSync(
+    config,
+    'approval_policy = "on-request"\napprovals_reviewer = "auto_review"\n' +
+      readFileSync(config, "utf8"),
   );
   const runtime = join(f.root, "runtime");
   mkdirSync(runtime, { mode: 0o700 });
@@ -103,6 +119,7 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
   }
   assert.equal(task.status, "ready", task.message);
   assert.deepEqual(calls, [
+    "assess",
     "assess",
     "assess",
     "assess",

@@ -82,7 +82,9 @@ export function settings(
     const config = existsSync(path) ? parseToml(readText(path)) : {};
     link(source, profile, "auth.json");
     env.CODEX_HOME = profile;
-    const provider = pick(config, [
+    const inherited = pick(config, [
+      "approval_policy",
+      "approvals_reviewer",
       "model",
       "model_provider",
       "model_providers",
@@ -99,9 +101,7 @@ export function settings(
     writePrivate(
       join(profile, "config.toml"),
       stringify({
-        ...provider,
-        // codex exec has no interactive approver. Keep the stage's sandbox.
-        approval_policy: "never",
+        ...inherited,
         check_for_update_on_startup: false,
         analytics: { enabled: false },
         features: {

@@ -42,7 +42,7 @@
 
 默认设置为 `{"driver":"codex","command":["codex"]}`。需要支持 `exec`、`--ephemeral`、`--no-subagents`、`--json`、`--sandbox`、`--output-schema` 和 `-o` 的版本。可通过 `codex exec --help` 核对本机选项。Ronde 使用[非交互执行](https://developers.openai.com/codex/noninteractive/)，不恢复旧会话。
 
-Ronde 在每次会话的独立配置中设置 `approval_policy = "never"`。命令受阶段沙箱约束，无法在后台请求人工提权。需要额外权限的步骤应报告为 `gaps`。
+每次启动 Codex 时，Ronde 从运行用户的 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）逐项继承顶层的 `approval_policy` 和 `approvals_reviewer`。未设置的字段交给 Codex 处理。使用 `approval_policy = "on-request"` 和 `approvals_reviewer = "auto_review"` 时，Codex 可[自动审核](https://developers.openai.com/codex/agent-approvals-security#automatic-approval-reviews)超出阶段沙箱权限的请求，决定批准或拒绝。后台执行无法接收人工确认。个人配置中的 `sandbox_mode` 和 MCP 服务不会随之继承。
 
 Linux 上，Codex 需要在系统临时目录之外创建 `codex-linux-sandbox` 等辅助程序。Ronde 优先在当前用户私有的 `$XDG_RUNTIME_DIR` 下创建权限为 `0700` 的会话目录。不可用时尝试 `$XDG_CACHE_HOME`（默认 `~/.cache`），要求目录属于当前用户且组和其他用户不可写。会话退出后清理。若两处都不可用，请检查运行服务的用户、目录权限和 `TMPDIR`。MCP 通信仍使用独立的短路径。
 
@@ -109,7 +109,7 @@ process.stdout.write(JSON.stringify({ result, tokens }));
 
 | 驱动                                              | 执行方式                                                                                                                                                                                   |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Codex](https://developers.openai.com/codex/mcp/) | 在临时 `CODEX_HOME` 中保留模型、提供方和登录配置，按会话生成 `mcp_servers` 和 `enabled_tools`。个人服务器、应用与插件不作为任务授权。保持原沙箱和禁用子 Agent 的限制                       |
+| [Codex](https://developers.openai.com/codex/mcp/) | 在临时 `CODEX_HOME` 中保留模型、提供方、登录和审批配置，按会话生成 `mcp_servers` 和 `enabled_tools`。个人服务器、应用与插件不作为任务授权。保持原沙箱和禁用子 Agent 的限制                 |
 | [Pi](https://pi.dev/docs/mcp)                     | 默认传 `--no-mcp`。启用时在独立的 `PI_CODING_AGENT_DIR` 中写入临时 `mcp.json`，显式加载内置 MCP 扩展，按 `mcp__服务器__工具` 枚举名称，仍使用 `--no-approve` 和文件路径检查                |
 | [OpenCode](https://opencode.ai/docs/mcp-servers/) | 在独立的配置目录中运行 standalone 会话。保留提供方设置，阻止项目配置，先拒绝通用 MCP 权限，再对所选服务和具体工具授权。保留文件操作检查                                                    |
 | 自定义 JSON                                       | 从环境变量 `RONDE_MCP_CONFIG` 解析 `{"mcpServers":{"docs":{"command":"…","args":["…","…"]}}}`。关闭和其他阶段得到 `{"mcpServers":{}}`。只能使用本次收到的 stdio 命令，不合并个人或项目服务 |

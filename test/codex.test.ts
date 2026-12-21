@@ -9,7 +9,42 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { enableVerify, lab, local, ticket } from "./fixture.ts";
+import { parse as parseToml } from "smol-toml";
+import { settings } from "../src/driver-settings.ts";
+import { enableVerify, fixture, lab, local, ticket } from "./fixture.ts";
+
+test("Codex inherits only configured approval fields on each new session", (t) => {
+  const { root } = fixture(t);
+  const source = join(root, ".codex");
+  mkdirSync(source);
+  function profile(name: string, config: string) {
+    writeFileSync(join(source, "config.toml"), config);
+    const session = join(root, name);
+    mkdirSync(session);
+    settings("codex", { HOME: root }, session, {});
+    return parseToml(readFileSync(join(session, "profile", "config.toml"), "utf8"));
+  }
+
+  const inherited = profile(
+    "auto",
+    `approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "danger-full-access"
+[mcp_servers.personal]
+command = "ignored"`,
+  );
+  assert.equal(inherited.approval_policy, "on-request");
+  assert.equal(inherited.approvals_reviewer, "auto_review");
+  assert.equal(inherited.sandbox_mode, undefined);
+  assert.deepEqual(inherited.mcp_servers, Object.create(null));
+
+  const policy = profile("policy", 'approval_policy = "never"');
+  assert.equal(policy.approval_policy, "never");
+  assert.equal(policy.approvals_reviewer, undefined);
+  const reviewer = profile("reviewer", 'approvals_reviewer = "user"');
+  assert.equal(reviewer.approval_policy, undefined);
+  assert.equal(reviewer.approvals_reviewer, "user");
+});
 
 test(
   "Linux Codex isolates profiles outside temp, cleans failed sessions and refuses unsafe roots",
@@ -54,7 +89,7 @@ test(
       assert.equal(resolve(record.profile, "../.."), root);
       assert.equal(record.mode, 0o700);
       assert.equal(record.parent, 0o700);
-      assert.match(record.config, /^approval_policy = "never"$/m);
+      assert.doesNotMatch(record.config, /^(approval_policy|approvals_reviewer)\s*=/m);
       assert.equal(existsSync(dirname(record.profile)), false);
       f.cli("retry", "18");
     };

@@ -71,7 +71,12 @@ type Route = (call: {
   tool: (name: string, args: object, namespace?: string) => void;
 }) => void | Promise<void>;
 
-export async function offlineCodex(t: TestContext, root: string, route: Route) {
+export async function offlineCodex(
+  t: TestContext,
+  root: string,
+  route: Route,
+  reviewDenial?: string,
+) {
   const home = join(root, "agent-home");
   const codex = join(home, ".codex");
   mkdirSync(codex, { recursive: true });
@@ -90,6 +95,17 @@ export async function offlineCodex(t: TestContext, root: string, route: Route) {
       const parts = [];
       for await (const chunk of req) parts.push(chunk);
       const body = JSON.parse(Buffer.concat(parts).toString("utf8"));
+      // Codex sends automatic reviews separately from the stage conversation.
+      const fields = body.text?.format?.schema?.properties;
+      if (reviewDenial && fields?.risk_level && fields.outcome) {
+        events(res, 0, {
+          risk_level: "medium",
+          user_authorization: "low",
+          outcome: "deny",
+          rationale: reviewDenial,
+        });
+        return;
+      }
       const messages = body.input.filter((msg: { role: string }) => msg.role === "user");
       const request = JSON.parse(messages.at(-1).content.at(-1).text);
       // Codex also sends a user-role environment preamble. Count only
