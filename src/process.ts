@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { signalGroup } from "./pids.ts";
 import { withoutMcpEnvironment } from "./harness.ts";
 import { Context, Effect } from "effect";
@@ -14,6 +14,7 @@ export type ExecOptions = {
   input?: string;
   timeoutMs?: number;
   outputFd?: number;
+  onIpc?: (child: ChildProcess) => void;
   onSpawn?: (pid: number) => void;
   track?: boolean;
   keepNulRecord?: (record: string) => boolean;
@@ -36,7 +37,12 @@ function invoke(command: readonly string[], options: ExecOptions) {
       cwd,
       detached: process.platform !== "win32",
       windowsHide: true,
-      stdio: [input === undefined ? "ignore" : "pipe", outputFd ?? "pipe", outputFd ?? "pipe"],
+      stdio: [
+        input === undefined ? "ignore" : "pipe",
+        outputFd ?? "pipe",
+        outputFd ?? "pipe",
+        ...(options.onIpc ? ["ipc" as const] : []),
+      ],
       env: {
         ...withoutMcpEnvironment(options.env),
         // fetchBranch recognizes Git's lock diagnostic in the C locale.
@@ -111,7 +117,10 @@ function invoke(command: readonly string[], options: ExecOptions) {
       });
     });
     try {
-      if (child.pid) options.onSpawn?.(child.pid);
+      if (child.pid) {
+        options.onIpc?.(child);
+        options.onSpawn?.(child.pid);
+      }
       child.stdin?.end(input);
     } catch (e) {
       stop(failed(e));

@@ -69,6 +69,18 @@ const stop = (why: string) => {
 };
 const timer = setTimeout(() => stop("命令超时"), job.timeoutSeconds * 1000);
 process.on("SIGTERM", () => stop("命令被中断"));
+// The supervisor must still seal its receipt if the controller disappears.
+const notify = (state: string) => {
+  if (process.connected) process.send?.(state, () => {});
+};
+if (process.send) {
+  process.on("message", (message) => {
+    if (message !== "terminate" || error) return;
+    stop("用户强制终止当前步骤");
+    notify("terminating");
+  });
+  notify("ready");
+}
 let code: number | null = null;
 let initialized = false;
 let signal: NodeJS.Signals | null = null;

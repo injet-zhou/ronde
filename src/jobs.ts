@@ -26,6 +26,7 @@ import {
 } from "./files.ts";
 import { abandonPending, type Task } from "./model.ts";
 import { runProcess } from "./process.ts";
+import { StepControl } from "./step-control.ts";
 import type { Job } from "./runner.ts";
 import { secretNames, validCalls, type McpServer } from "./mcp-policy.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -285,6 +286,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
       abandonPending(t);
       return yield* problem("上次执行缺少退出记录，已保留现场，请先核对 " + dir);
     }
+    const control = yield* StepControl;
     yield* Effect.acquireUseRelease(
       attempt(() => openSync(join(dir, "supervisor.log"), "a", 0o600)),
       (outputFd) =>
@@ -302,6 +304,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
               : undefined,
           outputFd,
           timeoutMs: job.timeoutSeconds * 1000 + 10000,
+          onIpc: control && ((child) => control.track(t, dir, child)),
           onSpawn: (pid) => {
             db.attach(number, pid);
             writeFileSync(join(dir, "start-" + pid), "", { flag: "wx", mode: 0o600 });
