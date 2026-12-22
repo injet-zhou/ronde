@@ -1,7 +1,7 @@
-import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { Effect } from "effect";
-import { agentCommand, executionEnvironment } from "./harness.ts";
+import { agentCommand, executablePath, executionEnvironment } from "./harness.ts";
 import {
   type AgentConfig,
   checkGap,
@@ -9,9 +9,11 @@ import {
   verificationCandidates,
   type Project,
 } from "./config.ts";
-import { agentStage, repositoryAgent } from "./execution.ts";
+import { agentFor, agentStage, repositoryAgent, type AgentStage } from "./execution.ts";
+import type { Task } from "./model.ts";
+import { readLedger } from "./store.ts";
 import { localIssues } from "./forge.ts";
-import { attempt, problem, type Problem } from "./errors.ts";
+import { attempt, messageOf, problem, type Problem } from "./errors.ts";
 import { githubAccess } from "./github.ts";
 import { gitlabAccess } from "./gitlab-api.ts";
 import { ensureBase, git, remoteBase, validateRemote } from "./git.ts";
@@ -25,19 +27,46 @@ const advise = (message: string): Advisory => ({ message, warning: true });
 
 function binary(p: Project, name: string) {
   return attempt(() => {
-    const dirs = name.includes("/") ? [p.root] : (process.env.PATH ?? "").split(delimiter);
-    for (const dir of dirs) {
-      const path = resolve(dir, name);
-      if (!existsSync(path)) continue;
-      try {
-        accessSync(path, constants.X_OK);
-        if (statSync(path).isFile()) return path;
-      } catch {
-        continue;
-      }
-    }
+    const path = executablePath(name, p.root, executionEnvironment("help"));
+    if (path) return path;
     throw problem("找不到可执行文件 " + name);
   });
+}
+
+// A task can select a driver absent from repository-level diagnostics.
+// This probe also runs from the Web reader. Expose neither argv nor PATH.
+export function taskDiagnostics(p: Project, t: Task) {
+  const env = executionEnvironment("agent");
+  const results = agentStage.literals.map<Diagnostic & { stage: AgentStage }>((stage) => {
+    const name = "Agent CLI · " + stage;
+    if (stage === "verify" && !p.verifySkill)
+      return { stage, name, ok: true, message: "未配置 verifySkill，将跳过独立验收" };
+    try {
+      const { command, driver } = agentFor(p, t, stage);
+      const cwd = stage === "maintain" ? t.ruleTree : t.worktree;
+      const entry = command[0];
+      if (!isAbsolute(entry) && entry.includes("/") && (!cwd || !existsSync(cwd)))
+        return { stage, name, ok: true, ...advise(driver + " · 工作目录创建后核对相对路径") };
+      const ok = !!executablePath(entry, cwd ?? p.root, env);
+      return {
+        stage,
+        name,
+        ok,
+        message:
+          driver +
+          (ok ? " · 已找到可执行文件" : " · 找不到可执行文件，请核对运行进程的 PATH 和仓库命令"),
+      };
+    } catch (error) {
+      return { stage, name, ok: false, message: messageOf(error) };
+    }
+  });
+  return {
+    ok: results.every((r) => r.ok),
+    config: p.configPath,
+    issue: t.issue.number,
+    revision: t.revision,
+    results,
+  };
 }
 
 const agentCheck = Effect.fn("doctor.agent")(function* (p: Project, agent: AgentConfig) {
@@ -135,7 +164,13 @@ const verificationPaths = Effect.fn("doctor.verificationPaths")(function* (
     : paths.join("、");
 });
 
-export const diagnose = Effect.fn("diagnose")(function* (p: Project) {
+export const diagnose = Effect.fn("diagnose")(function* (p: Project, issue?: number) {
+  if (issue !== undefined)
+    return yield* attempt(() => {
+      const task = readLedger(p, (db) => db?.get(issue));
+      if (!task) throw problem("没有任务 #" + issue);
+      return taskDiagnostics(p, task);
+    });
   const results: Diagnostic[] = [];
   const check = (name: string, test: Effect.Effect<string | Advisory, Problem>) =>
     test.pipe(

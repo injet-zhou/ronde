@@ -213,7 +213,7 @@ const main = Effect.gen(function* () {
     return values.json ? JSON.stringify(report, null, 2) : safe(auditText(report));
   }
   if (command === "doctor") {
-    const report = yield* diagnose(project);
+    const report = yield* diagnose(project, values.issue ? Number(values.issue) : undefined);
     if (!report.ok) process.exitCode = 1;
     return values.json
       ? JSON.stringify(report, null, 2)

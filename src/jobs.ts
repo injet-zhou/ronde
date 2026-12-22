@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changesSince } from "./changes.ts";
 import { agentStage } from "./execution.ts";
+import { executablePath, executionEnvironment } from "./harness.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import {
@@ -228,6 +229,16 @@ export const execute = Effect.fn("jobs.execute")(function* (
       return dir;
     }
     p.assertConfig();
+    // Completed receipts must still be recoverable after a CLI is removed.
+    // Only fresh dispatches need a runnable entry point.
+    if (agent && !executablePath(job.command[0]!, job.cwd, executionEnvironment("agent", job.env)))
+      throw problem(
+        "执行器预检失败 · " +
+          t.phase +
+          " · " +
+          agent.driver +
+          " · 找不到可执行文件，请核对运行进程的 PATH 和仓库命令",
+      );
     const parent = join(p.data, "evidence", String(number));
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     const path = mkdtempSync(join(parent, Date.now() + "-" + t.phase + "-"));

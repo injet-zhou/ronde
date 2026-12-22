@@ -804,6 +804,50 @@ test(
   },
 );
 
+test("an unconfigured acceptance stage is shown as skipped without a pass or an empty evidence matrix", async (t) => {
+  const f = lab(t, [ticket(22)], {
+    checks: green,
+    stageAgents: { verify: { driver: "json", command: ["missing-verify-only"] } },
+  });
+  f.setup(worker + review);
+  assert.equal(JSON.parse(f.cli("doctor", "--json")).ok, true);
+  const [ready] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(ready.status, "ready", ready.message);
+  const w = await workspace(t, f.repo);
+  const task = await w.get("tasks/22");
+  assert.equal(task.verification.status, "skipped");
+  assert.equal(task.passed[4], false);
+  assert.match(
+    task.preflight.find((r: { stage: string }) => r.stage === "verify").message,
+    /将跳过/,
+  );
+  assert.equal((await fetch(w.origin + "/api/tasks/22/logs/verify")).status, 404);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  const errors = watchPage(page, w.origin);
+  await page.goto(w.origin + "/#task/22");
+  const panel = page.locator("#detail-body");
+  await panel
+    .getByText(/已跳过独立验收/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(await panel.innerText(), /本地验收已通过/);
+  const phase = page.locator('.phase[data-step="4"]');
+  assert.match(await phase.innerText(), /已跳过/);
+  await phase.click();
+  await panel.getByText("验收结论", { exact: true }).waitFor();
+  assert.match(await panel.innerText(), /已跳过独立验收/);
+  await page.locator('[data-tab="proof"]:visible').first().click();
+  await panel.getByText("验收覆盖", { exact: true }).waitFor();
+  const proof = await panel.innerText();
+  assert.match(proof, /已跳过独立验收/);
+  assert.match(proof, /独立审查/);
+  assert.doesNotMatch(proof, /查看验收日志|条要求已通过|尚未生成独立验收报告/);
+  assert.deepEqual(errors, []);
+});
+
 test("the execution editor saves a single layer, rejects command injection and shows dispatch provenance to read-only viewers", async (t) => {
   const f = lab(t, [ticket(71)]);
   const [planned] = JSON.parse(f.cli("run", "--plan", "--json"));

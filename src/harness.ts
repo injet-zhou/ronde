@@ -1,5 +1,27 @@
 import type { AgentConfig } from "./config.ts";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Follow spawn's child cwd, including empty and relative PATH entries. Never
+// execute an adapter just to check whether its entry point is available.
+export function executablePath(name: string, cwd: string, env: NodeJS.ProcessEnv) {
+  const windows = process.platform === "win32";
+  const direct = name.includes("/") || (windows && name.includes("\\"));
+  const dirs = direct ? [""] : (env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter);
+  for (const dir of dirs) {
+    const path = resolve(cwd, dir, name);
+    for (const candidate of windows ? [path, path + ".exe", path + ".com"] : [path]) {
+      try {
+        accessSync(candidate, constants.X_OK);
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {
+        // Continue looking for a runnable copy.
+      }
+    }
+  }
+  return undefined;
+}
 
 export const fileToolsOnly = (agent: AgentConfig) =>
   agent.driver === "pi" || agent.driver === "opencode";

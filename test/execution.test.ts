@@ -475,3 +475,46 @@ for (const mode of ["current", "legacy", "source changed"] as const)
       }
     },
   );
+
+test("doctor --issue checks the effective task drivers in the launching PATH and never runs a wrapper", (t) => {
+  const f = lab(t, [ticket(77)]);
+  f.setup(harness);
+  f.cli(
+    "sync",
+    "--issue",
+    "77",
+    "--new",
+    "--stage",
+    "assess",
+    "--agent",
+    "opencode",
+    "--model",
+    "team/small",
+  );
+  f.env.PATH = "/usr/bin:/bin";
+  const report = f.invoke("doctor", "--issue", "77", "--json");
+  assert.equal(report.status, 1);
+  const result = JSON.parse(report.stdout);
+  assert.equal(result.issue, 77);
+  assert.equal(result.results.length, 7);
+  assert.deepEqual(
+    result.results.filter((r: { ok: boolean }) => !r.ok).map((r: { stage: string }) => r.stage),
+    ["assess"],
+  );
+  assert.doesNotMatch(report.stdout, /agent\.mjs/);
+  assert.match(f.invoke("doctor", "--issue", "777").stderr, /没有任务/);
+  const [stopped] = JSON.parse(f.cli("run", "--issue", "77", "--plan", "--json"));
+  assert.equal(stopped.status, "incomplete");
+  assert.match(stopped.message, /预检失败.*assess.*opencode.*PATH/);
+  assert.equal(stopped.pending, undefined);
+  assert.equal(stopped.agentRuns, undefined);
+  builtins(f, "opencode");
+  assert.match(f.cli("doctor", "--issue", "77"), /assess.*opencode.*已找到/);
+  assert.deepEqual(f.requests(), []);
+  f.cli("retry", "77");
+  const [planned] = JSON.parse(f.cli("run", "--issue", "77", "--plan", "--json"));
+  assert.equal(planned.phase, "implement", planned.message);
+  assert.equal(read(planned.agentRuns[0].dir, "job.json").command[0], "opencode");
+  assert.equal(f.requests().length, 1);
+  assert.match(f.invoke("audit", "77").stdout, /已核对 1 次 Agent 派发配置/);
+});

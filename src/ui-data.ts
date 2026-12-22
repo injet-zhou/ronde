@@ -36,6 +36,7 @@ import {
   sourceLabels,
 } from "./execution.ts";
 import { disabled, mcpText, publicServer } from "./mcp-policy.ts";
+import { taskDiagnostics } from "./doctor.ts";
 
 const excerpt = (value?: string) => value && safe(value).slice(0, 600);
 
@@ -179,6 +180,7 @@ export function configuration(p: Project) {
     })),
     model: p.agent.model,
     drivers: driver.literals,
+    agentStages: agentStage.literals,
     sourceLabels,
     stageAgents: agentStage.literals
       .filter((stage) => p.stageAgents?.[stage])
@@ -373,6 +375,7 @@ export function readTask(p: Project, id: number) {
     recordedStatus: t.recordedStatus,
     execution: t.execution,
     agentPreview: previewAgents(p, t),
+    preflight: taskDiagnostics(p, t).results,
     agentRuns: t.agentRuns?.map(({ stage, version, repair, agent }) => ({
       stage,
       version,
