@@ -1,5 +1,25 @@
 # 接入 Agent CLI
 
+## 独立诊断协议
+
+可选的 `coordinator.agent` 只接收 `stage: "diagnose"` 的结构化事实。它与 `assess` 选择 Worker MCP 的职责分开。诊断输入包含阶段、状态、计数、检查退出码、以往处置、剩余预算和 `outputSchema`。如使用 JSON 驱动，示例输出为
+
+```json
+{
+  "result": {
+    "hypothesis": "stale-evidence",
+    "action": "inspect",
+    "evidence": ["task", "checks"],
+    "expected": "consistent",
+    "verify": "checks",
+    "stop": "one-probe"
+  },
+  "tokens": 120
+}
+```
+
+`hypothesis` 可取 `environment`、`provider-unavailable`、`stale-evidence`、`missing-input` 或 `unclassified`。`evidence` 为非空的 `task`、`checks`、`history`、`receipt` 引用列表。`inspect` 只接受 `checks` 或 `receipt`，期望为 `consistent`、`missing` 或 `mismatch`，最多核对一次。`handoff` 要求 `verify: "human"` 和 `stop: "operator"`。多余字段和未知动作都被拒绝。诊断程序无法通过自然语言授权执行操作。[协调器手册](coordinator.md)说明了只读核对、人工接管和单独授权的修复协议。
+
 ## 默认执行器和阶段覆盖
 
 `agent` 是仓库默认配置，初始化时默认使用 Codex。`stageAgents` 中每个键对应一个会启动会话的阶段，可单独指定 `driver`、`command` 或 `model`。`check`、`publish` 和 `gate` 由调度器处理。

@@ -75,6 +75,8 @@ type VerificationSkip = Binding & {
 };
 export const verificationSkipText = "未配置 verifySkill，已跳过独立验收";
 export type Feedback = {
+  strategy?: "repair" | "focus" | "split";
+  requirementIds?: string[];
   stage: string;
   summary: string;
   checks?: CheckItem[];
@@ -106,6 +108,7 @@ export type CiItem = typeof ciItem.Type;
 
 export type TaskStart = {
   id: number;
+  authorizeRun?: boolean;
   mcp?: McpGrant;
   execution?: ExecutionChange;
   revision?: number;
@@ -119,10 +122,21 @@ export type AgentRun = {
   key: string;
   jobHash: string;
   agent: AgentSnapshot;
+  malformed?: Binding & { evidence: Manifest };
   gapEvidence?: Manifest;
+  counterexample?: Binding & { input: string; evidence: Manifest };
 };
 
 export interface Task {
+  // Persist before a create. Absence on a subsequent GET is not proof that a POST failed.
+  pendingCreate?: Binding & { branch: string };
+  integrityFault?: true;
+  contentTree?: string;
+  intent?: {
+    mode: "intake" | "until-ready" | "paused" | "terminated";
+    at: string;
+    startedAt?: string;
+  };
   execution?: Execution;
   agentRuns?: AgentRun[];
   mcp?: McpGrant;
@@ -158,6 +172,7 @@ export interface Task {
   };
   ruleRequest?: { summary: string; feedback?: Feedback };
   checks?: CheckReport;
+  retest?: { name: string; head: string; result?: CheckItem };
   feedback?: Feedback;
   ci?: Binding & { items: readonly CiItem[] };
   pull?: Pull;
@@ -185,6 +200,7 @@ export interface Task {
     driver?: Project["agent"]["driver"];
     dispatchedAt?: string;
     timeoutSeconds?: number;
+    deadline?: number;
     checkName?: string;
   };
   tokens: number;
@@ -243,6 +259,18 @@ export function newTask(p: Project, issue: Issue, mcp: McpGrant = disabled): Tas
 export function eligible(p: Project, issue: Issue) {
   return issue.state === "open" && issue.labels.includes(p.label);
 }
+export function autonomous(p: Project) {
+  return p.coordinator?.mode === "pilot" || p.coordinator?.mode === "adaptive";
+}
+
+export function setIntent(t: Task, mode: NonNullable<Task["intent"]>["mode"]) {
+  const at = new Date().toISOString();
+  t.intent = {
+    mode,
+    at,
+    startedAt: t.intent?.startedAt ?? (mode === "until-ready" ? at : undefined),
+  };
+}
 export function currentPolicy(p: Project, t: Task) {
   return !p.configChanged.aborted && p.policyKey === t.policy && eligible(p, t.issue);
 }
@@ -283,6 +311,7 @@ export function invalidateMaintenance(t: Task) {
   delete t.maintenance;
 }
 export function invalidate(t: Task) {
+  delete t.retest;
   delete t.ci;
   delete t.checks;
   delete t.review;

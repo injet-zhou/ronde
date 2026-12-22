@@ -12,7 +12,8 @@ import { maintenance, review, verification, visual } from "../actors.ts";
 import { controlledRun, enableVerify, lab, ticket } from "../fixture.ts";
 
 test("one visual PR survives successive real controller kills, a repair and an approved rule edit", async (t) => {
-  const f = lab(t, [ticket(501)]);
+  const coordinator = process.argv.includes("--coordinator");
+  const f = lab(t, [ticket(501)], coordinator ? { coordinator: { mode: "adaptive" } } : {});
   enableVerify(f);
   const inject = join(f.root, "inject.mjs");
   const check = join(f.root, "check.mjs");
@@ -90,7 +91,7 @@ test("one visual PR survives successive real controller kills, a repair and an a
     crashes = 0;
   let task: Row | undefined;
   for (let i = 0; i < 40; i++) {
-    const step = controlledRun(f);
+    const step = controlledRun(f, ...(coordinator && i === 0 ? ["--issue", "501"] : []));
     if (step.signal === "SIGKILL") crashes++;
     else assert.equal(step.status, 0, step.stderr);
     const until = Date.now() + 10000;
@@ -167,6 +168,24 @@ test("one visual PR survives successive real controller kills, a repair and an a
     assert.equal(sequence.filter((value) => value === point).length, expected, sequence.join(" "));
   }
   assert.equal(crashes, 23, sequence.join(" "));
+  if (coordinator) {
+    const { records, metrics, suspended } = JSON.parse(f.cli("coordinator", "501", "--json"));
+    assert.ok(!suspended);
+    const dispatches = records.filter((r: any) => r.dispatch);
+    assert.ok(dispatches.some((r: any) => r.kind === "interrupted"));
+    assert.equal(new Set(dispatches.map((r: any) => r.dispatch.id)).size, dispatches.length);
+    assert.ok(dispatches.every((r: any) => r.receipt && r.binding.intent === "until-ready"));
+    assert.equal(metrics.tokens, task.tokens);
+    assert.equal(metrics.interventions, 2);
+    assert.equal(metrics.missing, 0);
+    assert.equal(JSON.parse(f.cli("audit", "501", "--json")).ok, true);
+    t.diagnostic(
+      dispatches.length +
+        " unique coordinated dispatches, " +
+        metrics.recovered +
+        " verified recoveries",
+    );
+  }
   const db = new DatabaseSync(join(f.data, "state.sqlite"), { readOnly: true });
   try {
     assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");

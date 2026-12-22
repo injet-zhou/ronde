@@ -1,0 +1,35 @@
+{
+  "service": "owner/project",
+  "enabled": false,
+  "fault": "dispatcher",
+  "source": "/srv/ronde/source",
+  "revision": "0000000000000000000000000000000000000000",
+  "state": "/var/lib/ronde-guardian",
+  "heartbeat": "/srv/project/.git/ronde/scheduler.json",
+  "maxAgeSeconds": 300,
+  "timeoutSeconds": 1200,
+  "probe": ["/usr/local/libexec/ronde-health"],
+  "authorizeNormal": false,
+  "authorizeExternal": false,
+  "normalExecutor": "opencode",
+  "executor": "opencode",
+  "review": "opencode",
+  "agent": {
+    "executable": "/opt/opencode/bin/opencode",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "maxTokens": 50000,
+    "files": ["src/repair-strategy.ts"],
+    "problem": "When two defects alternate A, B, A in adaptive mode the next strategy should be split. Preserve the behavior of first occurrences and first repetitions. Use node:test in the new regression file."
+  },
+  "dependencies": true,
+  "repairPaths": ["src/repair-strategy.ts"],
+  "reproduce": [
+    "node",
+    "--input-type=module",
+    "-e",
+    "import { repairStrategy } from './src/repair-strategy.ts'; const a={signature:'A',input:'x',decision:{action:'repair'}}; const b={...a,signature:'B'}; process.exit(repairStrategy([a,b],a,true).action==='split'?0:1)"
+  ],
+  "regression": "test/guardian-regression.test.mjs",
+  "test": ["node", "--test", "test/guardian-regression.test.mjs"],
+  "checks": [["npm", "run", "check"]]
+}

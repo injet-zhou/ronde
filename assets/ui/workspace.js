@@ -52,6 +52,7 @@ import {
 const pages = {
   board: ["任务编排", "tree"],
   overview: ["运行概览", "activity"],
+  coordinator: ["协调中心", "scope"],
   retro: ["复盘", "chart"],
 };
 const interval = () => (jobActive() || tasks().some((t) => t.running) ? 1100 : 3000);
@@ -80,7 +81,7 @@ function renderProject() {
   if (p.repository) {
     const brand = $(".identity .brand");
     brand.href = "/";
-    brand.setAttribute("aria-label", "返回全局工作台");
+    brand.setAttribute("aria-label", "Ronde · 返回全局工作台");
     brand.title = "返回全局工作台";
   }
   const slash = p.repo.lastIndexOf("/");
@@ -363,7 +364,9 @@ async function load(force) {
     app.lastRead = new Date().toISOString();
     if (data === app.data && !force && !restored && !app.detailError) {
       renderStatus();
-      if (app.page === "overview") renderMonitor();
+      if (app.page === "overview" || app.page === "coordinator") renderMonitor();
+      if (app.page === "board" && app.project.coordinator && app.tab === "history")
+        renderBoard(true);
       return;
     }
     const old = selected();

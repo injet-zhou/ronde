@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { join } from "node:path";
 import { existsSync } from "node:fs";
+import { centerText } from "./coordinator-center.ts";
 import { metrics, minutes, record } from "./metrics.ts";
 import { snapshotWriter } from "./output.ts";
 import { auditArchive, auditText } from "./audit.ts";
@@ -195,6 +196,7 @@ const main = Effect.gen(function* () {
             ...(setup.gitlabSshHost ? ["SSH  " + setup.gitlabSshHost] : []),
             setup.repo + " → " + setup.base + " · 标签 " + setup.label,
             "Agent  " + [setup.agent.driver, setup.agent.model].filter(Boolean).join(" · "),
+            ...(setup.coordinator ? ["协调模式  " + setup.coordinator] : []),
             "自动识别  " +
               (setup.detectedFrom === "worktree"
                 ? "当前工作目录"
@@ -228,6 +230,12 @@ const main = Effect.gen(function* () {
   }
   return yield* Effect.gen(function* () {
     const db = yield* Store;
+    if (command === "coordinator")
+      return yield* attempt(() => {
+        if (values.acknowledge) db.coordination.acknowledge(Number(values.acknowledge));
+        const center = db.center(id || undefined);
+        return json ? JSON.stringify(center, null, 2) : safe(centerText(center));
+      });
     const output = (t: Task) => ({ ...t, agentPreview: previewAgents(project, t) });
     const start = values.issue
       ? yield* attempt(() => ({
@@ -263,7 +271,8 @@ const main = Effect.gen(function* () {
         const t = db.configureMcp(id, parseMcp(value), values.revision);
         return json ? JSON.stringify(t, null, 2) : safe("#" + id + " · " + mcpText(t.mcp));
       });
-    if (command === "sync") yield* sync(project, start).pipe(Effect.tapError(showOutage));
+    if (command === "pause") yield* attempt(() => db.pause(id, values.revision));
+    else if (command === "sync") yield* sync(project, start).pipe(Effect.tapError(showOutage));
     else if (command === "run" && values.watch) {
       const publish = snapshotWriter(process.stdout);
       let announced = false;

@@ -1,4 +1,7 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { repositoryKey } from "./hosting.ts";
+import { writeJson } from "./files.ts";
 import { mismatch } from "./evidence.ts";
 import { maintain, needsMaintenance, removeCandidate } from "./maintenance.ts";
 import { gate, publish } from "./publish.ts";
@@ -17,7 +20,7 @@ import {
   validateCheckout,
   verifyDraft,
 } from "./git.ts";
-import { discardStale } from "./jobs.ts";
+import { discardStale, runImprovementWorker } from "./jobs.ts";
 import {
   invalidate,
   manualDefect,
@@ -30,6 +33,8 @@ import { RegisterChild } from "./process.ts";
 import { fresh, refreshClaim, sync } from "./sync.ts";
 import { checks, implement } from "./work.ts";
 import { DispatchControl, type WorkerPool } from "./worker-pool.ts";
+import { diagnosePending } from "./coordinator-agent.ts";
+import { checkIntegrationOrder } from "./integration-order.ts";
 
 const advance = Effect.fn("advance")(function* (
   p: Project,
@@ -98,7 +103,10 @@ const advance = Effect.fn("advance")(function* (
   }
   yield* plan(p, t, stop);
   if (planOnly) return;
+  const db = yield* Store;
   while (t.status === "queued" && !stop.aborted) {
+    if (yield* attempt(() => db.stopped(t))) return;
+    yield* attempt(() => db.assertStep(t));
     yield* attempt(p.assertConfig);
     if (
       !t.pending &&
@@ -109,6 +117,7 @@ const advance = Effect.fn("advance")(function* (
     if (stop.aborted) return;
     switch (t.phase) {
       case "implement":
+        if (!(yield* attempt(() => db.continueRepair(t)))) return;
         yield* implement(p, t, stop);
         break;
       case "check":
@@ -148,6 +157,7 @@ const dispatch = Effect.fn("dispatch")(function* (
 ) {
   const db = yield* Store;
   const control = yield* DispatchControl;
+  yield* attempt(() => db.patrol());
   const queue = yield* attempt(() => (start ? new Set([start.id]) : db.queued(planOnly)));
   const reserved = start ? undefined : control?.issues;
   reserved?.forEach((id) => queue.delete(id));
@@ -177,7 +187,7 @@ const dispatch = Effect.fn("dispatch")(function* (
                   attempt(() => {
                     if (e !== p.configChanged.reason) t.status = "incomplete";
                     t.message = e.message;
-                    db.save(t, e.message);
+                    db.save(t, e.message, e.fault);
                   }),
                 ),
                 Effect.as(true),
@@ -209,10 +219,54 @@ const dispatch = Effect.fn("dispatch")(function* (
       delayed = true;
     }
   });
-  yield* Effect.forEach(Array.from({ length: Math.min(p.maxWorkers, queue.size) }), () => worker, {
-    concurrency: p.maxWorkers,
-    discard: true,
-  });
+  const workers = Effect.forEach(
+    Array.from({ length: Math.min(p.maxWorkers, queue.size) }),
+    () => worker,
+    {
+      concurrency: p.maxWorkers,
+      discard: true,
+    },
+  );
+  yield* Effect.all([workers, diagnosePending(p, stop, start?.id)], { concurrency: 2 });
+  yield* diagnosePending(p, stop, start?.id);
+  if (!planOnly) yield* checkIntegrationOrder(p, stop);
+  if (polling && !planOnly && !stop.aborted && p.coordinator?.improvement) {
+    // No original task lease survives into this path. The independent
+    // supervisor never calls this dispatcher, even on the fallback path.
+    const improve = Effect.gen(function* () {
+      const request = yield* attempt(() => db.reserveImprovement());
+      if (!request) return;
+      const { grant, examples } = request;
+      const result = yield* Effect.promise(async () => {
+        try {
+          const { supervise } = await import("./guardian.ts");
+          return await supervise(
+            grant.policy,
+            grant.signature,
+            repositoryKey(p),
+            examples,
+            runImprovementWorker,
+          );
+        } catch {
+          return {
+            fault: grant.signature,
+            at: new Date().toISOString(),
+            status: "alert" as const,
+            attempts: 0,
+            reason: "无法核对改进授权或执行状态",
+          };
+        }
+      });
+      yield* attempt(() => db.coordination.finishImprovement(grant.signature, result));
+    });
+    if (!slots) yield* improve;
+    else
+      yield* Effect.acquireUseRelease(
+        slots.acquire(p, stop),
+        (slot) => (slot ? improve : Effect.void),
+        (slot) => Effect.sync(() => slot?.release()),
+      );
+  }
 });
 
 export const retry = Effect.fn("retry")(function* (
@@ -248,6 +302,9 @@ export const retry = Effect.fn("retry")(function* (
     delete t.ruleTree;
   }
   t.status = "queued";
+  delete t.integrityFault;
+  // A manual retry explicitly authorizes a new create after the usual remote lookup.
+  delete t.pendingCreate;
   t.message = "";
   yield* attempt(() =>
     db.saveAction(
@@ -273,8 +330,10 @@ export function pollRepository(
   slots?: WorkerPool,
   start?: TaskStart,
 ) {
-  if (!slots) return sync(p, start);
   return Effect.gen(function* () {
+    const db = yield* Store;
+    yield* attempt(() => db.coordination.heartbeat());
+    if (!slots) return yield* sync(p, start);
     const control = yield* DispatchControl;
     const poll = slots.polls.withPermits(1)(
       Effect.gen(function* () {
@@ -294,9 +353,17 @@ export const run = Effect.fn("run")(function* (
   slots?: WorkerPool,
   start?: TaskStart,
 ) {
+  if (start && !planOnly) start = { ...start, authorizeRun: true };
   const poll = yield* pollRepository(p, stop, slots, start);
   if (!poll) return;
   yield* dispatch(p, poll, planOnly, stop, slots, start);
+  if (start && stop.reason === "pause-issue") {
+    const db = yield* Store;
+    const n = start.id;
+    yield* attempt(() => {
+      if (db.get(n)?.intent?.mode === "until-ready") db.pause(n);
+    });
+  }
   yield* attempt(p.assertConfig);
 });
 
@@ -333,6 +400,25 @@ export const watch = Effect.fn("watch")(function* (
   // Publish local progress even when the next network poll is a minute
   // away. Coalesce concurrent commits and never queue old task snapshots.
   const db = yield* Store;
+  const pulse = (status: "active" | "stopped") => {
+    if (!p.coordinator) return;
+    writeJson(join(p.data, "scheduler.json"), {
+      service: repositoryKey(p),
+      at: new Date().toISOString(),
+      status,
+      pid: process.pid,
+    });
+  };
+  if (p.coordinator)
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        try {
+          pulse("stopped");
+        } catch {
+          onError("无法写入调度器停用状态");
+        }
+      }),
+    );
   yield* Effect.forkScoped(
     Queue.take(db.workerChanges).pipe(
       Effect.andThen(() => Effect.sleep(delay)),
@@ -342,6 +428,7 @@ export const watch = Effect.fn("watch")(function* (
   );
   while (!stop.aborted) {
     const polling = Effect.gen(function* () {
+      yield* attempt(() => pulse("active"));
       const poll = yield* pollRepository(p, stop, slots);
       if (!poll) return;
       onPoll?.();

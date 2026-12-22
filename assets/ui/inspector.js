@@ -1,3 +1,4 @@
+import { coordinationRecord, intentLabel } from "./coordinator.js";
 import {
   $,
   $$,
@@ -120,6 +121,7 @@ function heading(t) {
       </div>
       <h1>${h(t.title)}</h1>
       <div class="headline-meta"><span>${icon("clock", 14)}<time title="${stamp(t.updated)}" data-relative="${h(t.updated)}">${relative(t.updated)}</time>更新</span>
+        ${app.project.autonomous || t.intent ? `<span>${icon("scope", 14)}${intentLabel(t.intent)}</span>` : ""}
         ${t.pull ? `<span>${icon("pull", 14)}${gitLink("pull", t.pull, pullLabel(t.pull))}</span>` : ""}
         ${t.tokens || t.missing ? `<span>${icon("layers", 14)}${h(tokenText(t))}</span>` : ""}
         ${t.dependencies.length ? `<span>${icon("branch", 14)}${t.dependencies.length} 个前置任务</span>` : ""}
@@ -464,7 +466,7 @@ function statusPanel(t) {
         (t.step === "implement" && t.worker?.blocked
           ? alert("上次实现的改动已保留。启动时会再次核对文件，再由执行器继续处理。")
           : "") +
-        `<div class="button-row">${job("run", "执行此任务")}${["assess", "reframe", "sharpen"].includes(t.step) ? job("plan", "仅做规划") : ""}</div>`
+        `<div class="button-row">${job("run", app.project.autonomous ? "执行到就绪" : "执行此任务")}${["assess", "reframe", "sharpen"].includes(t.step) ? job("plan", "仅做规划") : ""}</div>`
       );
     default:
       return "";
@@ -890,6 +892,7 @@ export function splitEvent(ev) {
   };
 }
 function history(t) {
+  const records = new Map((t.coordination ?? []).map((r) => [r.trigger, r]));
   let day;
   const items = t.history
     .toReversed()
@@ -897,11 +900,12 @@ function history(t) {
       const date = stamp(e.at).split(" ")[0];
       const { message, path } = splitEvent(e);
       const html = `${day !== date ? `<li class="history-date">${h(date)}</li>` : ""}
-    <li class="event ${!i ? "latest" : ""}" data-event="${h(e.step)}" data-sequence="${t.history.length - i}">
+    <li class="event ${!i ? "latest" : ""}" tabindex="-1" data-event-id="${e.id}" data-event="${h(e.step)}" data-sequence="${t.history.length - i}">
       <div class="event-label"><time title="${stamp(e.at)}">${stamp(e.at, "second")}</time>
        <span>${h(app.project.stages[e.step] ?? e.step)}</span>${e.version ? `<button data-do="version" data-version="${e.version}" class="link mono">v${e.version}</button>` : ""}</div>
       ${para(message)}
       ${path ? more("取证位置", codeValue(path)) : ""}
+      ${records.has(e.id) ? coordinationRecord(records.get(e.id)) : ""}
     </li>`;
       day = date;
       return html;
@@ -943,6 +947,7 @@ export function renderDetail() {
     step?.terminating,
     app.data.coverage?.find((row) => row.id === current.id)?.reported,
     JSON.stringify(app.detail?.preflight),
+    app.tab === "history" ? JSON.stringify(app.detail?.coordination) : "",
     sig(app.detail),
     app.detail?.proposal?.problem,
     sig(current),
@@ -1003,6 +1008,15 @@ export function renderDetail() {
 let reading = 0;
 export function detailAction(action, el, hooks) {
   const t = app.detail;
+  if (action === "evidence-event") {
+    const row = $(
+      ".event[data-event-id='" + Number(el.dataset.eventId) + "']",
+      byId("detail-body"),
+    );
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+    return true;
+  }
   if (action === "option") {
     if (!isCurrent()) {
       toast("请先刷新任务状态。", "info");

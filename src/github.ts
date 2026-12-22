@@ -4,7 +4,7 @@ import type { Repository } from "./forge.ts";
 import type { Project } from "./config.ts";
 import { issueQueue, remoteSnapshot } from "./remote-snapshot.ts";
 import { declarations } from "./dependencies.ts";
-import { attempt, problem, transient } from "./errors.ts";
+import { attempt, problem, transientRead } from "./errors.ts";
 import {
   ciItem,
   issueNumber,
@@ -98,7 +98,11 @@ function remote(p: Project, args: string[], input?: unknown) {
     cwd: p.root,
     track,
     input: input === undefined ? undefined : JSON.stringify(input),
-  });
+  }).pipe(
+    Effect.mapError((e) =>
+      e.retryable ? (track ? problem(e.message, "write") : transientRead(e.message)) : e,
+    ),
+  );
 }
 // Classify only transport errors reported by gh. A failed test whose
 // description happens to mention an HTTP status is still a test failure.
@@ -125,13 +129,13 @@ const graph = Effect.fn("github.graph")(function* (
     variables: { owner, name, ...variables },
   });
   if (result.code !== 0 && temporaryRead(result.stderr))
-    return yield* transient("GitHub 查询暂时失败 " + result.stderr.slice(-1200));
+    return yield* transientRead("GitHub 查询暂时失败 " + result.stderr.slice(-1200));
   const value: unknown = result.stdout.trim()
     ? yield* attempt(() => JSON.parse(result.stdout))
     : null;
   if (result.code !== 0 || (value && typeof value === "object" && "errors" in value)) {
     if (query === one && S.is(missingIssue)(value)) return null;
-    if (S.is(rateLimited)(value)) return yield* transient("GitHub 查询达到速率限制");
+    if (S.is(rateLimited)(value)) return yield* transientRead("GitHub 查询达到速率限制");
     return yield* problem("GitHub 查询失败 " + result.stderr.slice(-1200));
   }
   return value;
@@ -311,7 +315,10 @@ const api = Effect.fn("github.api")(function* (
   const result = yield* remote(p, args, body);
   if (result.code !== 0) {
     if (method === "GET" && /HTTP 404\b/.test(result.stderr)) return null;
-    return yield* problem("GitHub " + method + " " + path + " " + result.stderr.slice(-1400));
+    const message = "GitHub " + method + " " + path + " " + result.stderr.slice(-1400);
+    if (temporaryRead(result.stderr))
+      return yield* method === "GET" ? transientRead(message) : problem(message, "write");
+    return yield* problem(message);
   }
   return yield* attempt(() => JSON.parse(result.stdout) as unknown);
 });
@@ -440,7 +447,7 @@ export function github(p: Project): Repository {
     const result = yield* remote(p, args);
     const empty = /^no (?:required )?checks reported on the /i.test(result.stderr.trim());
     if (result.code !== 0 && !empty && temporaryRead(result.stderr))
-      return yield* transient("无法确认远程必需检查 " + result.stderr.slice(-1200));
+      return yield* transientRead("无法确认远程必需检查 " + result.stderr.slice(-1200));
     if (result.code !== 0 && !result.stdout.trim() && !empty) {
       return yield* problem("无法确认远程必需检查 " + result.stderr.slice(-1200));
     }

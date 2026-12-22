@@ -11,6 +11,12 @@ test("packaged CLI installs with an empty cache and completes the demo outside t
   const installed = join(dir, "node_modules", "ronde");
   for (const path of [
     "dist/gitlab.js",
+    "dist/guardian.js",
+    "dist/guardian-opencode.js",
+    "docs/coordinator.md",
+    "examples/ronde.guardian.config.json",
+    "dist/coordination-store.js",
+    "assets/ui/coordinator.js",
     "dist/pi-paths.js",
     "dist/opencode-paths/index.js",
     "dist/file-tools.js",
@@ -42,6 +48,16 @@ test("packaged CLI installs with an empty cache and completes the demo outside t
       assert.deepEqual(readFileSync(join(installed, path)), readFileSync(path));
     }
   }
+  const monitor = JSON.parse(
+    run(
+      bin + "-guardian",
+      "--config",
+      join(installed, "examples/ronde.guardian.config.json"),
+      "--once",
+    ),
+  );
+  assert.equal(monitor.status, "disabled");
+  assert.equal(monitor.attempts, 0);
   const demo = JSON.parse(run(bin, "demo", "--json"));
   assert.equal(fileURLToPath(demo.report.url), demo.report.path);
   assert.ok(demo.report.path.includes("团队's 项目 #3 & 20%"));

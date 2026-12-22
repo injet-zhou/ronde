@@ -54,7 +54,7 @@ export const record = Effect.fn("record")(function* (
     }
     if (options.note !== undefined) trial.note = options.note;
     t.trial = trial;
-    db.saveAction(t, "更新试运行记录", addedMinutes);
+    db.saveAction(t, "更新试运行记录", addedMinutes, false);
   });
 });
 

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { Cause, Effect, Exit } from "effect";
 import type { Project } from "./config.ts";
 import { messageOf, problem, Problem } from "./errors.ts";
+import { groupRepositories } from "./coordinator-center.ts";
 import { safe } from "./presentation.ts";
 import { auditArchive } from "./audit.ts";
 import { hub, mount, type Registry } from "./hub.ts";
@@ -13,6 +14,7 @@ import {
   readLog,
   readVersion,
   activity,
+  coordinationCenter,
   trialMetrics,
 } from "./ui-data.ts";
 
@@ -35,6 +37,7 @@ const product = new Set([
   "/inspector.js",
   "/dialogs.js",
   "/monitor.js",
+  "/coordinator.js",
   "/workspace.css",
   "/inspector.css",
   "/monitor.css",
@@ -156,6 +159,20 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
     if (path.startsWith("/api/")) {
       try {
         if (global && !connection) {
+          if (raw === "/api/coordinator") {
+            const unavailable: string[] = [];
+            const groups = global.links().flatMap(({ id }) => {
+              const item = global.get(id)?.project;
+              if (!item?.coordinator) return [];
+              try {
+                return coordinationCenter(item).groups.map((g) => ({ ...g, repository: id }));
+              } catch {
+                unavailable.push(id);
+                return [];
+              }
+            });
+            return json({ unavailable, groups: groupRepositories(groups) });
+          }
           if (raw === "/api/candidates") return json(global.discover());
           if (raw !== "/api/repositories") return json(undefined);
           const { etag, value } = global.snapshot(req.headers["if-none-match"]);
@@ -202,6 +219,7 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
           json(trialMetrics(project));
           return;
         }
+        if (path === "/api/coordinator") return json(coordinationCenter(project));
         const range = /^\/api\/activity\/(1h|24h|7d)$/.exec(path);
         if (range) {
           json(activity(project, range[1]!));

@@ -4,7 +4,8 @@
   "description": "A local, evidence-driven issue to pull request orchestrator",
   "type": "module",
   "bin": {
-    "ronde": "dist/cli.js"
+    "ronde": "dist/cli.js",
+    "ronde-guardian": "dist/guardian.js"
   },
   "engines": {
     "node": ">=24.15.0"
@@ -19,11 +20,13 @@
     "agent_orchestrator.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node --input-type=module -e \"import { chmodSync } from 'node:fs'; chmodSync('dist/cli.js', 0o755)\"",
+    "build": "tsc -p tsconfig.build.json && node --input-type=module -e \"import { chmodSync } from 'node:fs'; for(const bin of ['cli','guardian']) chmodSync('dist/'+bin+'.js', 0o755)\"",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 test/*.test.ts",
     "release": "npm run build && node scripts/package.ts && node test/integration/package.ts",
     "test:operator": "node test/integration/operator.ts",
+    "test:coordinator-ui": "node test/integration/coordinator-ui.ts",
+    "test:guardian": "node --test --test-isolation=none test/integration/guardian.ts test/integration/guardian-model.ts",
     "test:browser": "node test/integration/browser.ts",
     "test:ui": "node test/integration/ui.ts",
     "test:global": "node test/integration/global.ts",

@@ -15,6 +15,28 @@
 find src assets skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
 ```
 
+## 协调与独立改进
+
+2026 年 12 月 23 日，源码版本 `66945f6845dc` 通过类型检查、构建和全部 434 项常规回归。以下为同一版本的独立演练。在线测试和 GitLab 实验另列。
+
+| 范围                                                                                                | 复核结果                                                                                             |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `test:guardian`                                                                                     | 13 项离线用例通过。联网用例需单独开启                                                                |
+| `test:coordinator-ui -- --all`、`test:ui -- --all`、`test:global -- --all`、`test:browser -- --all` | 分别通过 3、26、18、3 项。覆盖 Chromium、Firefox 和 WebKit                                           |
+| `release`、`test:gitlab -- --tls --browser --package`                                               | 空缓存安装与工作台 2 项通过。模拟 GitLab 的 3 项通过，包括创建响应丢失后延迟可见和短暂的 CI 读取错误 |
+| `test:global-forges -- --package`、`test:operator`                                                  | 同号任务在两个模拟托管服务上分别完成，离线命令可在项目外执行                                         |
+| `test:watch -- 3 1 report 3 --installed`、`test:handoff -- 2 1`                                     | 安装版三进程完成三轮、12 次本地模拟合并。两轮交接共 18 个会话，覆盖在途实现、授权和验收环境缺口      |
+
+- `npm run check` 包含 `test/coordinator.test.ts`。临时 Git 仓库覆盖逐项授权、观察与试点、晚到暂停、强制终止、双进程接续、退避、结果不明的创建请求、定向复测与完整门槛、审批、循环、坏证据、离线审计和计量。
+- `npm run test:crash -- --coordinator` 在一条任务上连续注入 23 次 SIGKILL。只在第一轮显式指定 Issue，随后沿用原授权。检查同一份 PR、两次人工决定、协调动作唯一性、回执、用量、审计及 SQLite 完整性。本次得到 10 个唯一协调派发，6 次恢复完成复核。重启次数与自动恢复次数分开统计。
+- `test/ablation.test.ts` 核对公开的配对统计和图表，验证新旧实现对比需要完整的测试回执。进程中断或非零退出不能单独证明回归。
+- `npm run test:coordinator-ui -- --all` 检查全局与仓库入口、证据跳转、键盘操作、带修订的暂停、九种宽度及桌面和窄屏的 axe 检查。
+- `npm run test:guardian` 在 Linux 上使用 Bubblewrap，验证派发不可用、单名额、普通修复失败、独立接手、停用、超时、篡改、重启、失败上限和回退。默认使用本地测试程序。
+- 显式联网测试只使用 `opencode-go/deepseek-v4.1-flash`。`node test/integration/coordinator-model.ts --live` 完成一次隔离诊断并选择只读核对，报告 2,736 Token。`RONDE_TEST_OPENCODE="$(command -v opencode)" node test/integration/guardian-model.ts --live` 在复制的 `src/repair-strategy.ts` 中人为破坏交替缺陷判断。一次实测用时 48.17 秒，修复和独立审查共 7,248 Token。生成用例在旧代码失败，修复版通过复现、用例和该单模块夹具的全部检查，补丁回退成功。此演练没有发布或替换服务。
+- `node test/integration/coordinator-model.ts --live-report` 在独立 README 夹具里注入一次含未转义引号的无效审查报告。首轮保持草稿，下一次普通调度在相同提交上调用指定模型独立审查，动作回执耗时 10.725 秒、8,042 Token，随后的离线审计通过。此演练单列，不计入消融数据。
+- [提案](proposals/coordinator-agent.md)附带历史摘要。测试据此构造 frontend #17 的不同失败项、medvoice #22 的重复反例以及 medvoice #23 的四文件冲突。未获得原始的 240 个事件和 80 份回执，因此不能据此测量历史故障的实际节时。
+- [同 Issue、同模型消融](benchmarks/coordinator.md)提供独立的交付计时、原始数字和限制。
+
 ## 全局工作台与 Worker MCP
 
 以下命令在各自的临时克隆和隔离配置中运行。全局工作台使用本机回环端口，原生 CLI 对接模拟模型接口。所有 MCP 响应来自测试用的 stdio 子进程或回环 HTTP 服务。测试不会联系实际托管仓库、在线模型或生产 MCP 服务器。

@@ -15,7 +15,7 @@ export const help = [
   "  ronde init [--repo owner/name] [--base main] [--label agent-ready] [--verify 路径]",
   "             [--forge github|gitlab] [--gitlab-url https://gitlab.example.com]",
   "             [--gitlab-ssh-host ssh.example.com]",
-  "             [--agent codex|pi|opencode] [--model 模型标识]",
+  "             [--agent codex|pi|opencode] [--model 模型标识] [--coordinator observe|pilot|adaptive]",
   "  ronde doctor [--issue N]              检查仓库环境，指定编号时仅预检任务各阶段执行器",
   "  ronde repos add ID [-C 目录] [--config 文件]    登记已初始化的本地仓库",
   "  ronde repos list | repos remove ID            列出仓库或仅取消登记",
@@ -28,6 +28,8 @@ export const help = [
   "  ronde sync                            同步 Issue、依赖与合并状态",
   "  ronde run [--once | --watch] [--plan]  执行一轮或持续轮询，--plan 仅规划",
   "  ronde run --issue N [--new] [--mcp off|auto|名称,名称]   只派发一项，sync 也可在领取时指定 MCP",
+  "  试点仓库中 run --issue N 授权该项执行到就绪，sync 或 --plan 不授予持续执行权限。",
+  "  ronde pause N [--revision R]          停止该项后续派发，保留在途步骤的回执",
   "  --new 仅允许首次领取该 Issue，避免覆盖已有授权。",
   "  ronde agent N [--stage 阶段] [--agent 驱动] [--model 模型 | --driver-default] [--revision R]",
   "  替换任务默认或单个阶段的执行配置。--clear 清除该层，--driver-default 交给驱动选模型。",
@@ -45,6 +47,8 @@ export const help = [
   "  ronde show N [--version V] [--html]   查看版本，--html 生成只读任务说明",
   "  ronde audit [N]                       离线核对已留存的检查、规则、审查与验收证据",
   "  ronde history N                       阶段记录和取证目录",
+  "  ronde coordinator [N]                 协调中心，查看异常、建议和处置结果",
+  "  ronde coordinator --acknowledge 事件号  核对证据后解除该仓库的自动处置暂停",
   "",
   "决策",
   "  ronde answer N '答复' … [--version V]   按问题顺序确认需求，可用 --question 序号 单独答一项",
@@ -76,6 +80,7 @@ const commands: Record<string, { args: number; max?: number; flags?: string[] }>
       "base",
       "label",
       "verify",
+      "coordinator",
       "agent",
       "model",
       "forge",
@@ -138,6 +143,7 @@ const commands: Record<string, { args: number; max?: number; flags?: string[] }>
   show: { args: 1, flags: ["version", "html"] },
   history: { args: 1 },
   audit: { args: 0, max: 1 },
+  coordinator: { args: 0, max: 1, flags: ["acknowledge"] },
   choose: { args: 2, flags: ["add-minutes", "version"] },
   answer: { args: 2, max: Infinity, flags: ["add-minutes", "version", "question"] },
   revise: { args: 2, flags: ["add-minutes", "version"] },
@@ -145,6 +151,7 @@ const commands: Record<string, { args: number; max?: number; flags?: string[] }>
   approve: { args: 2, flags: ["add-minutes"] },
   reject: { args: 2, flags: ["add-minutes", "reason"] },
   retry: { args: 1, flags: ["revision", "add-minutes"] },
+  pause: { args: 1, flags: ["revision"] },
   record: {
     args: 1,
     flags: ["revision", "add-minutes", "minutes", "baseline", "regression", "note"],
@@ -168,6 +175,8 @@ export function args(argv: string[]) {
       cwd: { type: "string", short: "C" },
       config: { type: "string" },
       issue: { type: "string" },
+      acknowledge: { type: "string" },
+      coordinator: { type: "string" },
       new: { type: "boolean" },
       mcp: { type: "string" },
       registry: { type: "string" },
@@ -287,6 +296,15 @@ export function args(argv: string[]) {
   if (values.question !== undefined) positive(values.question);
   if (values.version !== undefined) positive(values.version);
   if (values.revision !== undefined) positive(values.revision);
+  if (
+    values.coordinator !== undefined &&
+    !["observe", "pilot", "adaptive"].includes(values.coordinator)
+  )
+    throw problem("--coordinator 请选择 observe、pilot 或 adaptive");
+  if (values.acknowledge !== undefined) {
+    positive(values.acknowledge);
+    if (rest.length) throw problem("请单独指定已核对的暂停事件编号");
+  }
   const id = rest.length ? positive(rest[0]!.replace(/^#/, "")) : 0;
   const value = rest[1] ?? "";
   if (["choose", "depend"].includes(cmd)) positive(value);

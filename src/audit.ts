@@ -19,17 +19,20 @@ import {
   type VerificationReport,
 } from "./model.ts";
 import { validCalls } from "./mcp-policy.ts";
+import { auditCoordination } from "./coordination-audit.ts";
 
 type Stage = "check" | AgentStage;
 type RecordSource =
   | CheckItem
   | { dir: string; evidence: Manifest; archivedGap: true }
+  | { dir: string; evidence: Manifest; counterexample: Binding }
   | RuleProposal
   | NonNullable<Task["review"]>
   | VerificationReport
   | NonNullable<Task["mcpRuns"]>[number];
-type Discrepancy = { stage: Stage; file?: string; reason: string };
+type Discrepancy = { stage: Stage | "coordinator"; file?: string; reason: string };
 type Summary = {
+  coordination?: number;
   number: number;
   revision: number;
   version: number;
@@ -92,6 +95,28 @@ async function inspect(p: Project, number: number, t: Task) {
       )
         throw Error();
       result.dispatches++;
+      if (run.malformed) {
+        if (
+          (run.stage !== "review" && run.stage !== "verify") ||
+          !["opencode", "pi"].includes(run.agent.driver) ||
+          run.malformed.version !== job.version ||
+          run.malformed.head !== job.head ||
+          run.malformed.base !== job.base
+        )
+          throw Error();
+        for (const name of [...artifacts, "schema.json"]) {
+          const file = join(run.dir, name);
+          result.files++;
+          if ((await checksum(file)) !== run.malformed.evidence[name])
+            result.problems.push({ stage: run.stage, file, reason: "原始只读报告与留存摘要不符" });
+        }
+      }
+      if (run.counterexample && run.dir !== t.review?.dir)
+        await examine(run.stage, {
+          dir: run.dir,
+          evidence: run.counterexample.evidence,
+          counterexample: run.counterexample,
+        });
       if (run.gapEvidence && run.dir !== t.review?.dir)
         await examine(run.stage, { dir: run.dir, evidence: run.gapEvidence, archivedGap: true });
     } catch {
@@ -209,6 +234,21 @@ async function inspect(p: Project, number: number, t: Task) {
       return;
     }
     const report = read("report.json");
+    if ("counterexample" in source) {
+      const prior = source.counterexample;
+      if (
+        stage !== "review" ||
+        report?.status !== "failed" ||
+        !Array.isArray(report.findings) ||
+        !report.findings.length ||
+        exit?.code !== 0 ||
+        job?.head !== prior.head ||
+        job?.base !== prior.base ||
+        job?.version !== prior.version
+      )
+        issue("复用反例与原审查回执不符", join(dir, "report.json"));
+      return;
+    }
     if ("archivedGap" in source) {
       if (
         !Array.isArray(report?.gaps) ||
@@ -295,7 +335,7 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
         attempt(() => new DatabaseSync(path, { readOnly: true })),
         (db) =>
           Effect.gen(function* () {
-            const { ids, lookup } = yield* attempt(() => {
+            const { ids, lookup, coordination } = yield* attempt(() => {
               db.exec("PRAGMA busy_timeout=5000");
               if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > 1)
                 throw problem("本地数据库需要更高版本的 Ronde");
@@ -307,6 +347,9 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
                     .map((r) => Number(r.number));
               return {
                 ids,
+                coordination: !!db
+                  .prepare("SELECT 1 FROM sqlite_master WHERE name='coordination' AND type='table'")
+                  .get(),
                 lookup: db.prepare("SELECT document FROM tasks WHERE repo=? AND number=?"),
               };
             });
@@ -317,7 +360,17 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
                   const row = yield* attempt(() => lookup.get(repositoryKey(p), id));
                   if (!row) return yield* problem("没有任务 #" + id);
                   return yield* Effect.tryPromise({
-                    try: () => inspect(p, id, JSON.parse(String(row.document))),
+                    try: async () => {
+                      const task = JSON.parse(String(row.document));
+                      const summary = await inspect(p, id, task);
+                      if (coordination) {
+                        const check = await auditCoordination(db, p, task);
+                        if (check.count) summary.coordination = check.count;
+                        for (const reason of check.problems)
+                          summary.problems.push({ stage: "coordinator", reason });
+                      }
+                      return summary;
+                    },
                     catch: () => problem("任务记录异常，无法核对 #" + id),
                   });
                 }),
@@ -348,6 +401,9 @@ export function auditText(r: Effect.Success<ReturnType<typeof auditArchive>>) {
   return [
     "本地证据核对 · " + r.repo + " · " + r.records + " 份记录 · " + r.files + " 个文件",
     "已核对 " + r.tasks.reduce((n, t) => n + t.dispatches, 0) + " 次 Agent 派发配置",
+    ...r.tasks
+      .filter((t) => t.coordination)
+      .map((t) => "#" + t.number + " · " + t.coordination + " 条协调记录"),
     ...r.tasks
       .filter((t) => t.verificationSkipped)
       .map((t) => "#" + t.number + "  " + verificationSkipText),

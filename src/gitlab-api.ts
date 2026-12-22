@@ -1,7 +1,7 @@
 import { Effect, Schema as S } from "effect";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Project } from "./config.ts";
-import { Problem, problem, transient } from "./errors.ts";
+import { Problem, problem, transientRead } from "./errors.ts";
 import { digest } from "./files.ts";
 import { gitlabInstance } from "./hosting.ts";
 import { issueNumber } from "./model.ts";
@@ -31,8 +31,8 @@ async function exchange(name: string, url: URL, init: RequestInit) {
     await response.body?.cancel().catch(() => {});
     const status = response.status;
     const message = name + " · HTTP " + status;
-    if (init.method === "GET" && (status === 408 || status === 429 || status >= 500))
-      throw transient(message);
+    if (status === 408 || status === 429 || status >= 500)
+      throw init.method === "GET" ? transientRead(message) : problem(message, "write");
     if (status === 401 || status === 403)
       throw problem(message + "，请核对 GITLAB_TOKEN 与项目权限");
     if (status === 404) throw problem(message + "，资源缺失或无访问权限");
@@ -65,8 +65,8 @@ async function transfer(name: string, url: URL, init: RequestInit & { signal: Ab
       const reason = typeof code === "string" && networkErrors.get(code);
       if (!reason) throw error;
       const message = name + " · " + reason + "（" + code + "）";
-      if (init.method !== "GET") throw problem(message);
-      if (attempt === 3) throw transient(message + "，已尝试 " + attempt + " 次");
+      if (init.method !== "GET") throw problem(message, "write");
+      if (attempt === 3) throw transientRead(message + "，已尝试 " + attempt + " 次");
       await wait(250 * attempt, undefined, { signal });
     }
   }
@@ -111,7 +111,7 @@ export function request<A>(p: Project, path: string, schema: S.Decoder<A>, optio
           (error.cause instanceof Error && error.cause.name === "TimeoutError"));
       const message =
         name + (timedOut ? " · 请求超时" : " · 请求失败，请核对网络、站点地址与 TLS 证书");
-      return method === "GET" ? transient(message) : problem(message);
+      return method === "GET" ? transientRead(message) : problem(message, "write");
     },
   });
 }

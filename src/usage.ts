@@ -199,7 +199,7 @@ function jsonSession(file: string) {
 // Consume telemetry exactly once, even for failed or stale jobs. Only the
 // controller handling a current, successful job calls read() on its answer.
 export async function recordUsage(
-  t: Task,
+  t: Pick<Task, "tokens" | "unknownUsage">,
   dir: string,
   driver: AgentConfig["driver"],
   exit: { code: number | null; error: string },

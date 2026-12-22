@@ -13,7 +13,10 @@ import { claimsReadiness, sameEvidence } from "./report.ts";
 import { dependencies, dependencyState } from "./dependencies.ts";
 import { discardStale } from "./jobs.ts";
 import {
+  autonomous,
   binding,
+  current,
+  setIntent,
   currentPolicy,
   type CiItem,
   eligible,
@@ -121,6 +124,7 @@ const observe = Effect.fn("observe")(function* (
   const forge = yield* Forge;
   const db = yield* Store;
   const before = digest(t);
+  let readFailure = false;
   const n = t.issue.number;
   // A truncated connection can hide native dependencies or the selected
   // label. Withdraw readiness, but keep the last coherent plan and answers.
@@ -165,7 +169,20 @@ const observe = Effect.fn("observe")(function* (
     !pr.draft &&
     t.status === "ready" &&
     !sameEvidence(n, t.pull?.body, pr.body);
-  if (pr) t.pull = pr;
+  // An eventually consistent draft is the expected result of a delayed
+  // create. Let publish() re-read and bind it under the recovery lease.
+  // Saving that one field during polling would invalidate the very action
+  // that must verify it. All other remote changes still invalidate the plan.
+  const deferDraft =
+    pr?.state === "open" &&
+    pr.draft &&
+    !t.pull &&
+    pr.base === p.base &&
+    pr.head === t.head &&
+    pr.branch === t.pendingCreate?.branch &&
+    current(t, t.pendingCreate) &&
+    (yield* attempt(() => db.coordination.reconcilingCreate(t)));
+  if (pr && !deferDraft) t.pull = pr;
   const deps = issue ? dependencies(issue, t.confirmed) : t.dependencies;
   const edited = issue && (issue.title !== t.issue.title || issue.body !== t.issue.body);
   const revoke = edited && t.mcp && t.mcp.mode !== "off";
@@ -228,6 +245,11 @@ const observe = Effect.fn("observe")(function* (
         Effect.match({
           onFailure: (error) => {
             unavailableChecks(t, error);
+            if (autonomous(p) && t.intent?.mode === "until-ready" && error.fault === "read") {
+              readFailure = true;
+              t.status = "incomplete";
+              t.message = error.message;
+            }
           },
           onSuccess: (items) => {
             const changed = t.status === "ready" && !sameCiEvidence(t.ci?.items, items, t.pull);
@@ -247,7 +269,8 @@ const observe = Effect.fn("observe")(function* (
     }
   }
   if (pr?.state === "open" && t.status !== "ready" && (!pr.draft || claimsReadiness(pr.body))) {
-    if (digest(t) !== before) yield* attempt(() => db.save(t, "撤销待合并状态"));
+    if (digest(t) !== before)
+      yield* attempt(() => db.save(t, "撤销待合并状态", readFailure ? false : undefined));
     t.pull = yield* withdraw(t, pr);
     if (t.pull.state === "merged" && t.pull.base === p.base) yield* complete(p, t, t.pull, issue);
   }
@@ -257,6 +280,7 @@ const observe = Effect.fn("observe")(function* (
         t,
         (revoke ? "Issue 标题或正文已变更，撤销原 MCP 授权 · " : "") +
           (t.message || "同步远端状态"),
+        readFailure ? "read" : undefined,
       ),
     );
 });
@@ -322,7 +346,7 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
                   attempt(() => {
                     t.status = "incomplete";
                     t.message = `同步 ${pullLabel(p)} 失败 · ` + error.message;
-                    db.save(t, t.message);
+                    db.save(t, t.message, error.fault);
                   }),
                 ),
               )
@@ -338,13 +362,27 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
                     return Effect.void;
                   }
                   const { mcp, execution } = start;
-                  if (!mcp && !execution) return Effect.void;
+                  const authorizeRun =
+                    start.authorizeRun &&
+                    (autonomous(p) || !!t.intent) &&
+                    t.intent?.mode !== "until-ready";
+                  if (!mcp && !execution && !authorizeRun) return Effect.void;
+                  const intervention = !!(
+                    execution ||
+                    mcp ||
+                    t.intent?.mode === "paused" ||
+                    t.intent?.mode === "terminated"
+                  );
                   // Both edits share the observation lease and one revision.
                   // A local rejection does not make a good poll an outage.
                   return attempt(() => {
                     p.assertConfig();
                     if (execution) setExecution(p, t, execution);
                     if (mcp) setGrant(t, mcp);
+                    if (authorizeRun) {
+                      if (t.status === "done") throw problem("任务已合并");
+                      setIntent(t, "until-ready");
+                    }
                   }).pipe(
                     Effect.matchEffect({
                       onFailure: (error) =>
@@ -356,9 +394,15 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
                           db.save(
                             t,
                             "用户配置 " +
-                              [mcp && mcpText(mcp), execution && changeText(execution)]
+                              [
+                                authorizeRun && "执行到就绪",
+                                mcp && mcpText(mcp),
+                                execution && changeText(execution),
+                              ]
                                 .filter(Boolean)
                                 .join(" · "),
+                            undefined,
+                            intervention,
                           ),
                         ),
                     }),

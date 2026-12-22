@@ -23,6 +23,7 @@ import {
   elapsed,
   refreshElapsed,
 } from "./common.js";
+import { center } from "./coordinator.js";
 import { phaseState } from "./queue.js";
 import { splitEvent } from "./inspector.js";
 
@@ -572,6 +573,16 @@ export function renderMonitor(force = false) {
         showChartKey = "";
         byId("chart").innerHTML = empty("alert", "事件读取失败", message);
       },
+    );
+  } else if (app.page === "coordinator") {
+    const root = byId("coordinator");
+    if (!root.firstElementChild) fill(root, loader("读取协调记录…"));
+    fetchData(
+      "coordinator",
+      (data) => {
+        if (app.page === "coordinator") fill(root, center(data));
+      },
+      (message) => fill(root, empty("alert", "读取协调记录失败", message)),
     );
   } else if (app.page === "retro") {
     retro();

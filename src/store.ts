@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { repositoryKey, pullLabel } from "./hosting.ts";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
@@ -8,9 +9,11 @@ import { setExecution, changeText, type ExecutionChange } from "./execution.ts";
 import { authorize, mcpText, setGrant, type McpRequest } from "./mcp-policy.ts";
 import { attempt, problem } from "./errors.ts";
 import {
+  autonomous,
   currentPolicy,
   eligible,
   newTask,
+  setIntent,
   type Issue,
   type SyncHealth,
   type Task,
@@ -19,7 +22,10 @@ import {
 } from "./model.ts";
 import type { TrialSource } from "./metrics.ts";
 import { alive, birth, orphanAlive } from "./pids.ts";
-import { randomUUID } from "node:crypto";
+import { CoordinationLog, coordinationSchema } from "./coordination-store.ts";
+import { budget, type Coordination, type Fault } from "./coordination.ts";
+import type { Diagnosis } from "./coordinator-agent.ts";
+import { summarize } from "./coordinator-center.ts";
 
 type Lease = { token: string; kind: string; ownerAlive: boolean };
 export type Projection<T> = {
@@ -42,8 +48,9 @@ class Ledger {
   }
   private readonly project: Project;
   private readonly repo: string;
-  private readonly owned = new Map<number, { token: string; worker: boolean }>();
+  private readonly owned = new Map<number, { token: string; worker: boolean; explicit: boolean }>();
   readonly workerChanges: Queue.Queue<void>;
+  readonly coordination: CoordinationLog;
   private readonly readOnly: boolean;
   constructor(project: Project, changes: Queue.Queue<void>, readOnly = false) {
     this.workerChanges = changes;
@@ -56,6 +63,7 @@ class Ledger {
       this.db.exec("PRAGMA busy_timeout=5000");
       const version = Number(this.statement("PRAGMA user_version").get()?.user_version);
       if (version > 1) throw problem("本地数据库需要更高版本的 Ronde");
+      this.coordination = new CoordinationLog(this.db, project, this.repo, readOnly);
       if (readOnly) return;
       this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -88,6 +96,7 @@ class Ledger {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS repo_events ON events(repo,id);
       CREATE INDEX IF NOT EXISTS task_events ON events(repo,number,id);
+      ${coordinationSchema}
       CREATE TABLE IF NOT EXISTS versions(
         repo TEXT NOT NULL, number INTEGER NOT NULL, version INTEGER NOT NULL, document TEXT NOT NULL,
         PRIMARY KEY(repo,number,version), FOREIGN KEY(repo,number) REFERENCES tasks(repo,number)
@@ -164,14 +173,27 @@ class Ledger {
       .map((row) => JSON.parse(String(row.sample)) as TrialSource);
   }
   queued(planOnly = false) {
+    if (this.coordination.suspended()) return new Set<number>();
     const rows = this.statement(
       "SELECT number FROM tasks WHERE repo=? AND json_extract(document,'$.status')='queued'" +
+        (autonomous(this.project)
+          ? " AND json_extract(document,'$.intent.mode')='until-ready'"
+          : " AND coalesce(json_extract(document,'$.intent.mode'),'until-ready')='until-ready'") +
         (planOnly
           ? " AND json_extract(document,'$.phase') IN ('assess','reframe','sharpen')"
           : "") +
         " ORDER BY number",
     ).all(this.repo);
-    return new Set(rows.map((row) => Number(row.number)));
+    const ids = new Set<number>();
+    if (autonomous(this.project) && !planOnly) {
+      for (const row of this.statement(
+        `SELECT number FROM coordination WHERE repo=? AND
+        json_extract(document,'$.status')='scheduled' AND (json_extract(document,'$.nextAt') IS NULL OR json_extract(document,'$.nextAt')<=?) ORDER BY trigger`,
+      ).all(this.repo, new Date().toISOString()))
+        ids.add(Number(row.number));
+    }
+    for (const row of rows) ids.add(Number(row.number));
+    return ids;
   }
   // Focused checks run before each new command. Loading every other task's
   // full report here can cost more than the checks themselves.
@@ -240,9 +262,12 @@ class Ledger {
     return JSON.parse(String(row.document)) as NonNullable<Task["spec"]>;
   }
   private event(t: Task, detail: string) {
-    this.statement(
-      "INSERT INTO events(repo,number,at,version,phase,status,detail) VALUES(?,?,?,?,?,?,?)",
-    ).run(this.repo, t.issue.number, t.updatedAt, t.version, t.phase, t.status, detail);
+    return Number(
+      this.statement(
+        "INSERT INTO events(repo,number,at,version,phase,status,detail) VALUES(?,?,?,?,?,?,?)",
+      ).run(this.repo, t.issue.number, t.updatedAt, t.version, t.phase, t.status, detail)
+        .lastInsertRowid,
+    );
   }
   private active(n?: number) {
     const leases =
@@ -370,7 +395,7 @@ class Ledger {
   }
   history(n: number) {
     return this.statement(
-      "SELECT at,version,phase,status,detail FROM events WHERE repo=? AND number=? ORDER BY id",
+      "SELECT id,at,version,phase,status,detail FROM events WHERE repo=? AND number=? ORDER BY id",
     ).all(this.repo, n);
   }
   // Use one SQLite snapshot for a task and its timeline. Another process
@@ -382,7 +407,17 @@ class Ledger {
       return {
         task: this.projectView(task, this.active(n).get(n)),
         history: this.history(n),
+        coordination: this.coordination.records(n),
       };
+    });
+  }
+  center(id?: number) {
+    return this.transaction(() => {
+      const active = new Set(
+        [...this.active()].filter(([, l]) => l.kind === "worker").map(([n]) => n),
+      );
+      const info = this.coordination.center(id);
+      return { ...info, ...summarize(this.db, this.project, info.records, active, id) };
     });
   }
   activity(since: string, intervalSeconds: number) {
@@ -397,13 +432,13 @@ class Ledger {
       "SELECT number,at,version,phase,status,detail FROM events WHERE repo=? ORDER BY id DESC LIMIT 12",
     ).all(this.repo);
   }
-  private lock(task: Task, kind: "worker" | "observe") {
+  private lock(task: Task, kind: "worker" | "observe", explicit = false) {
     const n = task.issue.number;
     const token = randomUUID();
     this.statement(
       "INSERT INTO leases(repo,number,token,owner,stamp,kind) VALUES(?,?,?,?,?,?)",
     ).run(this.repo, n, token, process.pid, birth(process.pid), kind);
-    this.owned.set(n, { token, worker: kind === "worker" });
+    this.owned.set(n, { token, worker: kind === "worker", explicit });
     return task;
   }
   // Do not overwrite a newer worker result with a pre-lease remote snapshot.
@@ -423,6 +458,7 @@ class Ledger {
     reserved?: ReadonlySet<number>,
   ) {
     const claimed = this.transaction(() => {
+      if (expectedRevision === undefined && this.coordination.suspended()) return;
       const active = this.active();
       if (expectedRevision !== undefined) {
         for (const n of queue) {
@@ -430,26 +466,100 @@ class Ledger {
             throw problem("任务已被其他进程领取或修改，请刷新后再启动");
         }
       }
-      if ([...active.values()].filter((v) => v.kind === "worker").length >= this.project.maxWorkers)
+      if (
+        [...active.values()].filter((v) => v.kind === "worker").length +
+          this.coordination.occupied() >=
+        this.project.maxWorkers
+      )
         return;
       for (const n of queue) {
+        if (expectedRevision === undefined && this.coordination.suspended()) return;
         if (active.has(n) || reserved?.has(n)) continue;
         queue.delete(n);
         const task = this.get(n);
         if (
           !task ||
-          task.status !== "queued" ||
+          (task.status !== "queued" &&
+            (task.status !== "incomplete" || !autonomous(this.project))) ||
           !task.policy ||
           !eligible(this.project, task.issue)
         )
           continue;
         if (planOnly && !["assess", "reframe", "sharpen"].includes(task.phase)) continue;
-        return this.lock(task, "worker");
+        if (
+          (autonomous(this.project) || task.intent) &&
+          task.intent?.mode !== "until-ready" &&
+          !(
+            planOnly &&
+            expectedRevision !== undefined &&
+            task.intent?.mode !== "paused" &&
+            task.intent?.mode !== "terminated"
+          )
+        )
+          continue;
+        // A poll may have skipped this row while a second process held
+        // its observation lease. Reconcile again under the actual claim.
+        if (task.pending && this.project.coordinator) {
+          const trigger = this.statement(
+            "SELECT max(id) AS id FROM events WHERE repo=? AND number=?",
+          ).get(this.repo, n);
+          if (trigger?.id) this.coordination.patrol(task, Number(trigger.id), false);
+        }
+        const recovery = this.recover(task);
+        if (recovery === false || (task.status !== "queued" && !recovery)) continue;
+        return this.lock(task, "worker", expectedRevision !== undefined);
       }
       return undefined;
     });
     if (claimed) Queue.offerUnsafe(this.workerChanges, undefined);
     return claimed;
+  }
+  private recover(task: Task) {
+    const recovery = this.coordination.dispatch(task);
+    if (recovery === "invalidated") {
+      task.status = "incomplete";
+      task.message = "派发后策略或任务输入已变化，请先核对上次操作";
+      this.write(task, task.message, "unknown");
+      return false;
+    }
+    if (recovery === false && task.status === "queued") {
+      const reason = this.coordination.blockedReason(task);
+      if (reason) {
+        task.status = "incomplete";
+        task.message = reason;
+        this.write(task, reason, false);
+      }
+    }
+    if (recovery) {
+      const previous = task.ruleTree;
+      if (recovery.decision.action === "isolate") delete task.ruleTree;
+      const strategy = recovery.decision.action;
+      if (task.feedback && (strategy === "repair" || strategy === "focus" || strategy === "split"))
+        task.feedback.strategy = strategy;
+      task.status = "queued";
+      task.message = "";
+      const event = this.write(
+        task,
+        "协调派发 · " +
+          recovery.dispatch!.id +
+          (previous && !task.ruleTree ? " · 隔离原维护目录 " + previous : ""),
+        false,
+      );
+      this.coordination.bindDispatch(recovery, event);
+    }
+    return recovery;
+  }
+  continueRepair(t: Task) {
+    if (!autonomous(this.project) || !t.feedback || t.pending) return true;
+    return this.transaction(() => {
+      const n = t.issue.number;
+      if (
+        this.active(n).get(n)?.token !== this.owned.get(n)?.token ||
+        this.get(n)?.revision !== t.revision
+      )
+        return false;
+      return this.recover(t) !== false;
+    });
   }
   attach(n: number, pid: number) {
     const res = this.statement("UPDATE leases SET child=?,child_stamp=? WHERE token=?").run(
@@ -469,11 +579,15 @@ class Ledger {
     this.owned.delete(n);
     if (worker) Queue.offerUnsafe(this.workerChanges, undefined);
   }
-  ingest(issue: Issue, { mcp, execution }: Pick<TaskStart, "mcp" | "execution"> = {}) {
+  ingest(
+    issue: Issue,
+    { mcp, execution, authorizeRun }: Pick<TaskStart, "mcp" | "execution" | "authorizeRun"> = {},
+  ) {
     return this.transaction(() => {
       const t = this.get(issue.number);
       if (!t) {
         const task = newTask(this.project, issue, mcp);
+        if (autonomous(this.project)) setIntent(task, authorizeRun ? "until-ready" : "intake");
         if (execution) setExecution(this.project, task, execution);
         this.statement("INSERT INTO tasks(repo,number,revision,document) VALUES(?,?,?,?)").run(
           this.repo,
@@ -483,7 +597,12 @@ class Ledger {
         );
         this.event(
           task,
-          ["领取 Issue", mcp && mcpText(mcp), execution && changeText(execution)]
+          [
+            "领取 Issue",
+            task.intent?.mode === "until-ready" && "执行到就绪",
+            mcp && mcpText(mcp),
+            execution && changeText(execution),
+          ]
             .filter(Boolean)
             .join(" · "),
         );
@@ -492,7 +611,7 @@ class Ledger {
       return false;
     });
   }
-  private write(t: Task, detail: string) {
+  private write(t: Task, detail: string, fault?: Fault | false): number {
     t.updatedAt = new Date().toISOString();
     const previous = t.revision;
     const revision = previous + 1;
@@ -504,40 +623,133 @@ class Ledger {
       this.statement(
         "INSERT OR IGNORE INTO versions(repo,number,version,document) VALUES(?,?,?,?)",
       ).run(this.repo, t.issue.number, t.version, JSON.stringify(t.spec));
-    this.event(t, detail);
+    const event = this.event(t, detail);
     t.revision = revision;
+    if (fault !== false) {
+      const action = this.coordination.capture(t, event, fault);
+      if (action?.status === "handoff" && t.status === "queued" && t.feedback) {
+        t.status = "manual";
+        t.message = action.reason + " · " + t.feedback.summary;
+        this.write(t, t.message, false);
+      }
+    }
+    return event;
   }
   configureAgent(id: number, change: ExecutionChange, revision?: string) {
     this.project.assertConfig();
     const t = this.get(id, revision);
     if (!t) throw problem("没有任务 #" + id);
     setExecution(this.project, t, change);
-    this.save(t, changeText(change));
+    this.saveAction(t, changeText(change));
     return t;
+  }
+  stopped(t: Task) {
+    if (!autonomous(this.project) && !t.intent) return false;
+    if (!this.owned.get(t.issue.number)?.explicit && this.coordination.suspended()) return true;
+    const mode = this.get(t.issue.number)?.intent?.mode;
+    return mode === "paused" || mode === "terminated";
+  }
+  nextDiagnosis(id?: number) {
+    return this.transaction(() =>
+      this.coordination.beginDiagnosis(
+        (n) => this.get(n),
+        (n) => this.active(n).has(n),
+        id,
+      ),
+    );
+  }
+  reserveImprovement() {
+    return this.transaction(() => {
+      this.project.assertConfig();
+      const active = this.active();
+      const busy = [...active.values()].filter((l) => l.kind === "worker").length;
+      if (busy + this.coordination.occupied() >= this.project.maxWorkers) return;
+      const request = this.coordination.reserveImprovement();
+      if (request?.examples.some((e) => active.has(e.number)))
+        throw problem("改进来源任务仍在运行");
+      return request;
+    });
+  }
+  patrol() {
+    if (!this.project.coordinator) return;
+    this.transaction(() => {
+      this.coordination.checkQueue();
+      const live = this.active();
+      const pending = this.statement(
+        `SELECT number,document,
+        (SELECT max(id) FROM events e WHERE e.repo=t.repo AND e.number=t.number) AS trigger
+        FROM tasks t WHERE repo=? AND json_extract(document,'$.status')='queued'
+        AND json_type(document,'$.pending')='object'`,
+      ).all(this.repo);
+      for (const row of pending) {
+        const lease = live.get(Number(row.number));
+        if (lease?.kind === "observe") continue;
+        this.coordination.patrol(JSON.parse(String(row.document)), Number(row.trigger), !!lease);
+      }
+    });
+  }
+  finishDiagnosis(record: Coordination, result: Diagnosis, stopped: boolean) {
+    this.transaction(() =>
+      this.coordination.finishDiagnosis(record, this.get(record.number), result, stopped),
+    );
+  }
+  assertStep(t: Task, aboutToStart = false) {
+    if (!autonomous(this.project) || (t.pending && !aboutToStart)) return;
+    if (this.stopped(t)) throw problem("用户已暂停派发");
+    const limit = budget(this.project, t, this.coordination.records(t.issue.number));
+    if (limit) throw problem(limit, "budget");
+  }
+  pause(id: number, revision?: string) {
+    this.project.assertConfig();
+    this.transaction(() => {
+      const task = this.get(id, revision);
+      if (!task || task.status === "done") throw problem("没有可暂停的任务 #" + id);
+      if (!autonomous(this.project) && !task.intent) throw problem("请先启用仓库协调试点");
+      if (task.intent?.mode === "paused" || task.intent?.mode === "terminated") return;
+      setIntent(task, "paused");
+      this.human(id, this.write(task, "用户暂停持续执行"));
+    });
+    Queue.offerUnsafe(this.workerChanges, undefined);
   }
   configureMcp(id: number, request: McpRequest, revision?: string) {
     this.project.assertConfig();
     const t = this.get(id, revision);
     if (!t) throw problem("没有任务 #" + id);
     setGrant(t, authorize(this.project, request));
-    this.save(t, "用户配置 " + mcpText(t.mcp));
+    this.saveAction(t, "用户配置 " + mcpText(t.mcp));
     return t;
+  }
+  private human(id: number, event: number) {
+    if (this.project.coordinator)
+      this.statement("INSERT INTO coordination_human VALUES(?,?,?)").run(this.repo, id, event);
   }
   // Charge time on the same revision as the decision. A rejected or stale
   // action never writes a separate trial record.
-  saveAction(t: Task, detail: string, addedMinutes?: number) {
-    if (addedMinutes === undefined) return this.save(t, detail);
+  saveAction(t: Task, detail: string, addedMinutes?: number, intervention = true) {
+    if (addedMinutes === undefined) return this.save(t, detail, undefined, intervention);
     const total = Number(((t.trial?.humanMinutes ?? 0) + addedMinutes).toPrecision(15));
     if (!Number.isSafeInteger(Math.round(total * 100))) throw problem("累计分钟数过大");
     t.trial = { ...t.trial, humanMinutes: total };
-    this.save(t, detail + " · 人工 +" + addedMinutes + " 分钟");
+    this.save(t, detail + " · 人工 +" + addedMinutes + " 分钟", undefined, intervention);
   }
-  save(t: Task, detail: string) {
+  save(t: Task, detail: string, fault?: Fault | false, intervention = false) {
     this.transaction(() => {
       const holder = this.active(t.issue.number).get(t.issue.number);
       if (holder && this.owned.get(t.issue.number)?.token !== holder.token)
         throw problem("任务正在运行");
-      this.write(t, detail);
+      // A stop is the only edit allowed through a live lease. Preserve it
+      // when saving the receipt of the stage already in flight.
+      if (holder && (autonomous(this.project) || t.intent)) {
+        const latest = this.get(t.issue.number);
+        if (latest?.intent?.mode === "paused" && latest.revision === t.revision + 1) {
+          t.intent = latest.intent;
+          t.revision = latest.revision;
+        }
+      }
+      const terminated =
+        t.intent?.mode === "terminated" && this.get(t.issue.number)?.intent?.mode !== "terminated";
+      const event = this.write(t, detail, fault);
+      if (intervention || terminated) this.human(t.issue.number, event);
     });
     if (this.owned.get(t.issue.number)?.worker) Queue.offerUnsafe(this.workerChanges, undefined);
   }

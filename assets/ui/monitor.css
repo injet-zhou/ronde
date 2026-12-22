@@ -1088,3 +1088,205 @@ body.focused #fleet-list {
   color: var(--ink);
   font-size: 12px;
 }
+
+/* The coordinator shares the event reader's palette, including inside the timeline. */
+.coord-page {
+  max-width: 1240px;
+  margin: auto;
+  padding: clamp(20px, 4vw, 52px) clamp(16px, 4vw, 56px) 72px;
+  font-size: 14px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.coord-page .coord-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.coord-heading h1 {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.coord-heading h2 {
+  font-size: 17px;
+}
+.coord-heading span,
+.coord-page small,
+.coord-summary dd + dd,
+.coord-summary dt {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.coord-heading span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.coord-section {
+  margin-top: 36px;
+}
+.coord-section .coord-heading {
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 0;
+  padding-bottom: 12px;
+}
+.coord-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 24px;
+  margin: 24px 0 0;
+  padding: 22px 24px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.coord-summary dd {
+  font-size: clamp(17px, 1.8vw, 24px);
+  font-weight: 600;
+  margin: 4px 0 0;
+}
+.coord-page small {
+  display: block;
+  margin-top: 4px;
+}
+.coord-page .link {
+  font: 600 14px var(--mono);
+  color: var(--blue);
+}
+.coord-page .link:hover {
+  text-decoration: underline;
+}
+.coord-case,
+.coord-task {
+  display: grid;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 17px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.coord-case {
+  grid-template-columns: 80px minmax(0, 2fr) minmax(0, 1fr) minmax(140px, auto);
+}
+.coord-task {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(140px, auto);
+}
+.coord-task b {
+  margin-left: 6px;
+}
+.coord-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.coord-count {
+  font-weight: 600;
+}
+.coord-count progress {
+  display: block;
+  appearance: none;
+  border: none;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--blue);
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+  margin-top: 6px;
+}
+.coord-count progress::-webkit-progress-bar {
+  background: var(--soft);
+}
+.coord-count progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.coord-count progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.coord-time {
+  text-align: right;
+}
+.coord-note {
+  padding: 16px 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--secondary);
+}
+.coord-stop {
+  padding: 12px;
+  color: var(--red);
+  border-left: 3px solid currentColor;
+  background: var(--soft);
+}
+.coord-record {
+  margin-top: 12px;
+  background: var(--soft);
+  border-left: 2px solid var(--accent);
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.coord-record .coord-reason {
+  color: var(--amber);
+}
+.coord-record dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.coord-record dl dt {
+  color: var(--muted);
+}
+.coord-record dl dd {
+  margin: 0;
+}
+.coord-record code,
+.coord-page code {
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.event[data-event-id]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+@media (max-width: 1000px) {
+  .coord-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .coord-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    padding: 16px;
+  }
+  .coord-summary div:last-child {
+    grid-column: 1/-1;
+  }
+  .coord-case {
+    grid-template-columns: 60px 1fr;
+  }
+  .coord-links,
+  .coord-case .coord-time {
+    grid-column: 2;
+    text-align: left;
+  }
+  .coord-task {
+    grid-template-columns: 1fr auto;
+  }
+  .coord-task div:first-child {
+    grid-column: 1/-1;
+  }
+  .coord-page small,
+  .coord-heading span,
+  .coord-summary dd + dd {
+    font-size: 12px;
+  }
+  .coord-task .coord-time {
+    max-width: 140px;
+  }
+}

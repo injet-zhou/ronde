@@ -4,6 +4,7 @@ import { readSync } from "node:fs";
 import { coverageReader, evidenceFolder, withLog } from "./live-coverage.ts";
 import type { Project } from "./config.ts";
 import {
+  autonomous,
   manualDefect,
   reviewed,
   verificationSkipText,
@@ -88,6 +89,7 @@ function present(t: TaskView) {
     title: excerpt(t.issue.title),
     state,
     status: t.status,
+    intent: t.intent?.mode,
     label: stateLabel(t),
     stage,
     phase: deciding
@@ -163,6 +165,8 @@ export function queueReader(project: Project) {
 
 export function configuration(p: Project) {
   return {
+    coordinator: p.coordinator?.mode,
+    autonomous: autonomous(p),
     root: p.root,
     config: p.configPath,
     command: localCommand(p),
@@ -308,6 +312,7 @@ function check(c: CheckItem) {
 }
 function event(row: Record<string, unknown>) {
   return {
+    id: row.id,
     at: row.at,
     number: row.number,
     step: row.phase,
@@ -362,6 +367,14 @@ export function readTask(p: Project, id: number) {
   } = t;
   return {
     ...present(t),
+    coordination: data.coordination.map(({ diagnostic, retest, ...r }) => ({
+      ...r,
+      diagnostic: diagnostic && {
+        startedAt: diagnostic.startedAt,
+        finishedAt: diagnostic.finishedAt,
+      },
+      retest: retest && { head: retest.head, name: retest.name, status: retest.status },
+    })),
     issue,
     original,
     branch,
@@ -494,4 +507,29 @@ export function activity(project: Project, range: string) {
 export function trialMetrics(project: Project) {
   const result = readLedger(project, (db) => metrics(db?.trials() ?? []));
   return { ...result, tasks: result.tasks.map((t) => ({ ...t, url: undefined })) };
+}
+export function coordinationCenter(p: Project) {
+  return readLedger(p, (db) => {
+    if (!db)
+      return {
+        mode: p.coordinator?.mode ?? "off",
+        groups: [],
+        tasks: [],
+        conflicts: [],
+        improvements: [],
+        releases: [],
+      };
+    const { records, improvements, ...center } = db.center();
+    return {
+      ...center,
+      improvements: improvements.map(({ status, fault, path, at, reason, hash }) => ({
+        status,
+        fault,
+        path,
+        at,
+        reason,
+        hash,
+      })),
+    };
+  });
 }

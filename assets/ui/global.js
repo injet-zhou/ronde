@@ -435,6 +435,38 @@ function render() {
     next?.focus({ preventScroll: true });
   }
 }
+let readingIncidents = false;
+async function incidents() {
+  if (readingIncidents || !el("global-coordinator").open || !app.project) return;
+  readingIncidents = true;
+  const root = el("global-incidents");
+  try {
+    const result = await api("coordinator");
+    const rows = result.groups.flatMap((group) => [
+      ...(group.repositories.length > 1
+        ? [
+            `<p><b>${h(group.judgment)}</b> · 共 ${group.occurrences} 次 · ${group.affected} 项任务 · ${group.repositories.length} 个仓库</p>`,
+          ]
+        : []),
+      ...group.repositories.map(
+        (g) => `<a href="/repos/${encodeURIComponent(g.repository)}/#coordinator">
+      <b>${h(g.repository)}</b><span>${h(g.judgment)}</span><span>${g.occurrences} 次 · ${g.issues.length} 项任务 · ${g.waitingMs ? "等待 " + Math.floor(g.waitingMs / 60000) + " 分钟" : "无等待"}</span>${icon("next", 15)}</a>`,
+      ),
+    ]);
+    fill(
+      root,
+      (result.unavailable?.length
+        ? "<p>暂时无法核对 " + result.unavailable.map(h).join("、") + "</p>"
+        : "") + (rows.join("") || "<p>已接入仓库暂无异常记录。</p>"),
+    );
+  } catch (error) {
+    root.textContent = error.message;
+  } finally {
+    readingIncidents = false;
+  }
+}
+el("global-coordinator").ontoggle = incidents;
+
 async function refresh() {
   if (busy) {
     pending = true;
@@ -450,6 +482,7 @@ async function refresh() {
     el("failure").hidden = true;
     unavailable = false;
     render();
+    void incidents();
     if (location.hash === "#connect") {
       history.replaceState(null, "", "/");
       await connect();

@@ -90,6 +90,9 @@ function menuContent(which) {
   if (which === "task-menu") {
     const t = app.detail;
     return (
+      (t?.intent === "until-ready" && !["done", "ready"].includes(t.status)
+        ? menuItem("pause-task", "pause", "暂停持续执行")
+        : "") +
       (t && !t.running && !activeJob(t.id) ? menuItem("record", "clock", "记录用时与复盘") : "") +
       (canDepend(t) ? menuItem("depend", "branch", "调整前置依赖") : "") +
       (p.manage && t?.canConfigureAgent && !activeJob(t.id)
@@ -557,6 +560,22 @@ export function dialogAction(action, el, hooks) {
     case "agent":
       if (app.project.manage && t.canConfigureAgent) agentForm(t);
       return;
+    case "pause-task":
+      form(
+        "暂停持续执行",
+        note(
+          "当前步骤完成并保存后，调度器将停止派发该任务。重新选择「执行到就绪」可恢复。",
+          "attention",
+        ),
+        {
+          t,
+          pausing: true,
+          submit: "确认暂停",
+          success: "已暂停 #" + t.id,
+          values: () => withTask(t, "pause"),
+        },
+      );
+      return;
     case "terminate":
       terminateStep(t);
       return;
@@ -669,8 +688,7 @@ export function updateDialog() {
       stale ||=
         !current ||
         current.revision !== context.t.revision ||
-        current.running ||
-        !!activeJob(current.id);
+        (!context.pausing && (current.running || !!activeJob(current.id)));
   } else if (context.mode === "job" && !context.intake) {
     const stopping = context.targetJob;
     stale ||= stopping
@@ -733,6 +751,8 @@ function buildCommand(a) {
   const r = a.revision ? " --revision " + a.revision : "";
   const added = a.added ? " --add-minutes " + quote(a.added) : "";
   switch (a.action) {
+    case "pause":
+      return base + r;
     case "choose":
       return base + " " + a.index + v + added;
     case "revise":
@@ -850,6 +870,7 @@ function form(title, fields, options) {
     targetJob: options.targetJob,
     intake: options.intake,
     targetRun: options.targetRun,
+    pausing: options.pausing,
     size,
     values: (data) => {
       const result = values(data);
@@ -1047,7 +1068,7 @@ function mcpForm(t) {
         "attention",
       ) +
       (launch
-        ? `<label class="mcp-option"><input type="checkbox" name="launch"><span><b>${creating ? "领取" : "保存"}并执行这项任务</b><small>将同步仓库，可能调用模型、提交、推送和更新 ${pullLabel()}。</small></span></label>`
+        ? `<label class="mcp-option"><input type="checkbox" name="launch"><span><b>${creating ? "领取" : "保存"}并${app.project.autonomous ? "执行到就绪" : "执行这项任务"}</b><small>${app.project.autonomous ? "授权持续调度，在答复、审批或重启后可接续。" : ""}将同步仓库，可能调用模型、提交、推送和更新 ${pullLabel()}。</small></span></label>`
         : ""),
     {
       t,
@@ -1312,7 +1333,10 @@ function jobForm(key, t) {
       ? "同步仓库，仅规划这项任务。生成任务说明后停止。"
       : "同步仓库，仅执行这项任务。沿用已保存的执行器和 MCP 授权，可能提交、推送和更新" +
         pullLabel() +
-        "。执行槽位已满时将排队。"
+        "。执行槽位已满时将排队。" +
+        (p.autonomous
+          ? "单项授权将保存，持续调度可在答复、审批或重启后接续。可随时从任务菜单暂停。"
+          : "")
     : key === "watch"
       ? "立即同步并派发可执行的任务，之后每隔 " +
         p.pollSeconds +
@@ -1320,7 +1344,7 @@ function jobForm(key, t) {
       : jobInfo[key];
   if (!info) return;
   const body = t ? withTask(t, key) : { action: key };
-  const name = t && key === "run" ? "执行此任务" : jobNames[key];
+  const name = t && key === "run" ? (p.autonomous ? "执行到就绪" : "执行此任务") : jobNames[key];
   form(
     name,
     `<div class="project-heading">${icon("repo", 19)}<b>${h(p.repo)}</b><span class="mono muted">${h(p.base)}</span></div>
@@ -1438,7 +1462,9 @@ function stopJob(id) {
       (job.issue
         ? "仅停止本次针对 #" + job.issue + " 的派发，其他操作继续。"
         : "仅停止这轮仓库调度，单独启动的任务继续。") +
-        "当前步骤会先完成并保存。队列中的任务仍可由后续调度执行。",
+        (job.issue && app.project.autonomous
+          ? "当前步骤完成并保存后将暂停该任务的持续执行。"
+          : "当前步骤会先完成并保存。队列中的任务仍可由后续调度执行。"),
       "attention",
     ),
     {

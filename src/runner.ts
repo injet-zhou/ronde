@@ -15,6 +15,7 @@ import type { SessionPolicy } from "./mcp-session.ts";
 import { createCodexSession, ProfileMismatch, settings } from "./driver-settings.ts";
 
 type Command = {
+  deadline?: number;
   command: readonly string[];
   env?: Record<string, string>;
   cwd: string;
@@ -67,7 +68,11 @@ const stop = (why: string) => {
     force = setTimeout(() => signalGroup(pid, "SIGKILL"), 2000);
   }
 };
-const timer = setTimeout(() => stop("命令超时"), job.timeoutSeconds * 1000);
+let terminated = false;
+const remaining = (job.deadline ?? Infinity) - Date.now();
+const bounded = remaining <= job.timeoutSeconds * 1000;
+const expire = () => stop(bounded ? "持续执行时间已达上限" : "命令超时");
+const timer = setTimeout(expire, Math.min(remaining, job.timeoutSeconds * 1000));
 process.on("SIGTERM", () => stop("命令被中断"));
 // The supervisor must still seal its receipt if the controller disappears.
 const notify = (state: string) => {
@@ -76,6 +81,7 @@ const notify = (state: string) => {
 if (process.send) {
   process.on("message", (message) => {
     if (message !== "terminate" || error) return;
+    terminated = true;
     stop("用户强制终止当前步骤");
     notify("terminating");
   });
@@ -85,6 +91,10 @@ let code: number | null = null;
 let initialized = false;
 let signal: NodeJS.Signals | null = null;
 try {
+  if (remaining <= 0) {
+    expire();
+    throw Error();
+  }
   if (job.agent && job.agent.driver !== driver) throw Error("执行器与派发记录不符");
   if (driver === "codex") {
     codexSession = createCodexSession(env);
@@ -110,6 +120,7 @@ try {
     env.RONDE_MCP_SESSION = tools.token;
   }
   if (driver) settings(driver, env, codexSession ?? temporary, tools?.clients ?? {}, job.mcp);
+  if (job.deadline !== undefined && Date.now() >= job.deadline) expire();
   if (!error) {
     const proc = (child = spawn(job.command[0]!, job.command.slice(1), {
       cwd: job.cwd,
@@ -188,6 +199,8 @@ writeJson(path("exit.json"), {
   key: job.key,
   code,
   signal,
+  ...(terminated ? { terminated: true } : {}),
+  ...(bounded && error === "持续执行时间已达上限" ? { expired: true } : {}),
   error,
   out,
   err,

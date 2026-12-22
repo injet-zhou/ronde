@@ -25,13 +25,15 @@ import {
   writeJson,
   writePrivate,
 } from "./files.ts";
-import { abandonPending, type Task } from "./model.ts";
+import { abandonPending, autonomous, setIntent, type Task } from "./model.ts";
 import { runProcess } from "./process.ts";
 import { StepControl } from "./step-control.ts";
+import type { ImprovementWorker } from "./guardian.ts";
 import type { Job } from "./runner.ts";
 import { secretNames, validCalls, type McpServer } from "./mcp-policy.ts";
 import { isDeepStrictEqual } from "node:util";
 import { recordUsage } from "./usage.ts";
+import { deadline } from "./coordination.ts";
 import { Store } from "./store.ts";
 
 const runner = fileURLToPath(
@@ -48,6 +50,8 @@ const receiptSchema = Schema.Struct({
   code: Schema.NullOr(Schema.Int),
   signal: Schema.NullOr(Schema.String),
   error: Schema.String,
+  terminated: Schema.optionalKey(Schema.Literal(true)),
+  expired: Schema.optionalKey(Schema.Literal(true)),
 });
 
 // The dispatch key uses portable file names. Only the recorded Codex
@@ -63,7 +67,7 @@ export function codexFiles(command: readonly string[], dir: string, restore = fa
   });
 }
 
-export async function verifiedExit(t: Task, dir: string, key: string) {
+async function readReceipt(dir: string, key: string) {
   const receipt = join(dir, "exit.json");
   const result = Schema.decodeUnknownSync(receiptSchema)(JSON.parse(readText(receipt)));
   if (result.run !== basename(dir) || result.key !== key) throw new Error("退出记录与任务不匹配");
@@ -74,6 +78,58 @@ export async function verifiedExit(t: Task, dir: string, key: string) {
       result.answer
   )
     throw new Error("执行输出已变更");
+  return result;
+}
+
+// Normal improvements use the existing PID handshake, output sealing and
+// supervisor. The directory and job are independent of any Issue lease.
+export const runImprovementWorker: ImprovementWorker = async ({
+  root,
+  command,
+  input,
+  revision,
+  until,
+}) => {
+  const dir = join(root, "worker");
+  mkdirSync(dir, { mode: 0o700 });
+  const job = {
+    kind: "check",
+    command,
+    cwd: root,
+    timeoutSeconds: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
+    deadline: until,
+    stage: "improve",
+    head: revision,
+  };
+  const key = digest([job, input]);
+  const descriptor = jsonText({ ...job, key });
+  writePrivate(join(dir, "job.json"), descriptor);
+  writePrivate(join(dir, "input"), input);
+  const launched = await Effect.runPromise(
+    runProcess([process.execPath, runner, dir], {
+      cwd: dir,
+      timeoutMs: job.timeoutSeconds * 1000 + 5000,
+      env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent", RONDE_REPAIR_GUARD: "1" },
+      onSpawn: (pid) => writeFileSync(join(dir, "start-" + pid), "", { flag: "wx", mode: 0o600 }),
+    }),
+  );
+  if (
+    launched.code !== 0 ||
+    readText(join(dir, "job.json")) !== descriptor ||
+    readText(join(dir, "input")) !== input
+  )
+    throw problem("无法核对普通改进任务");
+  const exit = await readReceipt(dir, key);
+  return {
+    key,
+    receipt: await checksum(join(dir, "exit.json")),
+    ok: exit.code === 0 && !exit.signal && !exit.error,
+  };
+};
+
+export async function verifiedExit(t: Task, dir: string, key: string) {
+  const receipt = join(dir, "exit.json");
+  const result = await readReceipt(dir, key);
   const policy = t.pending?.mcp;
   if (policy || result.mcp) {
     const path = join(dir, "mcp.json");
@@ -177,7 +233,8 @@ export const execute = Effect.fn("jobs.execute")(function* (
   // Older pending jobs have no snapshot. Rebuild exactly their original
   // bytes and key, and never synthesize historical provenance for them.
   const oldFormat = !!pending && !t.agentRuns && !t.execution;
-  const job = oldFormat ? legacy : request;
+  const limit = pending ? pending.deadline : deadline(p, t);
+  const job = oldFormat ? legacy : limit === undefined ? request : { ...request, deadline: limit };
   const repair = t.repairs + (t.phase === "implement" && t.feedback ? 1 : 0);
   const meta = {
     repo: repositoryKey(p),
@@ -199,7 +256,10 @@ export const execute = Effect.fn("jobs.execute")(function* (
   });
   const invalid = (dir: string, why: unknown) => {
     abandonPending(t);
-    return problem("上次执行记录无法核对，已保留现场，请先检查 " + dir + " · " + String(why));
+    return problem(
+      "上次执行记录无法核对，已保留现场，请先检查 " + dir + " · " + String(why),
+      "integrity",
+    );
   };
   const dir = yield* attempt(() => {
     if (pending) {
@@ -229,6 +289,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
       return dir;
     }
     p.assertConfig();
+    db.assertStep(t);
     // Completed receipts must still be recoverable after a CLI is removed.
     // Only fresh dispatches need a runnable entry point.
     if (agent && !executablePath(job.command[0]!, job.cwd, executionEnvironment("agent", job.env)))
@@ -270,6 +331,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
       driver,
       dispatchedAt: new Date().toISOString(),
       timeoutSeconds: job.timeoutSeconds,
+      ...(limit !== undefined ? { deadline: limit } : {}),
       checkName,
     };
     db.save(
@@ -297,6 +359,8 @@ export const execute = Effect.fn("jobs.execute")(function* (
       abandonPending(t);
       return yield* problem("上次执行缺少退出记录，已保留现场，请先核对 " + dir);
     }
+    if (yield* attempt(() => db.stopped(t))) return yield* problem("用户已暂停派发，保留执行记录");
+    if (resuming) yield* attempt(() => db.assertStep(t, true));
     const control = yield* StepControl;
     yield* Effect.acquireUseRelease(
       attempt(() => openSync(join(dir, "supervisor.log"), "a", 0o600)),
@@ -317,6 +381,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
           timeoutMs: job.timeoutSeconds * 1000 + 10000,
           onIpc: control && ((child) => control.track(t, dir, child)),
           onSpawn: (pid) => {
+            if (db.stopped(t)) throw problem("用户已暂停派发");
             db.attach(number, pid);
             writeFileSync(join(dir, "start-" + pid), "", { flag: "wx", mode: 0o600 });
           },
@@ -336,9 +401,14 @@ export const execute = Effect.fn("jobs.execute")(function* (
           throw new Error("执行结束后工作目录有新的改动，未提交 " + job.cwd);
       },
       catch: (e) =>
-        problem("上次执行记录无法核对，已保留现场，请先检查 " + dir + " · " + String(e)),
+        problem(
+          "上次执行记录无法核对，已保留现场，请先检查 " + dir + " · " + String(e),
+          "integrity",
+        ),
     }).pipe(Effect.tapError(() => discardStale(t)));
   }
   delete t.pending;
+  if ((autonomous(p) || t.intent) && (exit.terminated || exit.error === "用户强制终止当前步骤"))
+    setIntent(t, "terminated");
   return { dir, exit };
 });

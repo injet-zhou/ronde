@@ -9,6 +9,7 @@
 ```text
 ronde/
 ├── config.json
+├── scheduler.json            启用协调后的常驻心跳及主动停用标记
 ├── state.sqlite
 ├── state.sqlite-wal           运行期间可能存在
 ├── state.sqlite-shm
@@ -285,6 +286,12 @@ GitHub 和 GitLab 的常规克隆使用远端名推送。发现自定义抓取�
 等待旧进程退出，核对配置，再执行 `ronde sync --report` 和 `ronde run` 或重新启动轮询。不会自动执行配置文件中新写入的命令。进程检查的是自身的配置路径。请避免对同一仓库同时使用不同的 `--config` 策略。
 
 读取本地记录时，如果检查策略改变或当前标签不再匹配，原先处于 `ready`、`pending` 或等待审批验证规则的任务会显示为 `paused`，JSON 中的 `recordedStatus` 保留其上次核对状态。这是查看时的提示，远端 PR 仍可能可合并。已生成的静态报告也不会自行更新。请重新同步，检查 PR 的实际状态。
+
+## 可选协调器
+
+[执行到就绪与协调中心](coordinator.md)说明了 `coordinator`、`checks[].retest`、独立监护及发布前后追踪。`observe` 保留现有调度逻辑。`pilot` 和 `adaptive` 下，`run --issue N` 会记住单项授权，`--plan`、`sync` 和全局批处理均不会为新任务授权。若关闭试点，已有暂停记录仍有效。常驻服务不会替人合并。
+
+使用 `ronde coordinator [N] --json` 查看等待、处置、回执和用量。遇到证据失配，先停止自动操作并执行 `ronde audit` 离线核对，处理后按暂停事件号确认。`ronde pause N` 只影响这条任务。
 
 ## 任务级执行配置
 

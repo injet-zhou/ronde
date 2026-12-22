@@ -7,6 +7,7 @@ import { attempt, problem, type Problem } from "./errors.ts";
 import { Forge } from "./forge.ts";
 import { clean, push } from "./git.ts";
 import {
+  autonomous,
   binding,
   current,
   failed,
@@ -28,7 +29,18 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
   const db = yield* Store;
   if (checkGap(p) || !current(t, t.checks) || t.checks?.status !== "passed")
     return yield* problem("提交没有对应的必需检查");
+  const stopped = () => db.stopped(t);
   let existing = yield* forge.find(t);
+  if (yield* attempt(stopped)) return;
+  if (
+    t.pendingCreate &&
+    (!existing ||
+      !current(t, t.pendingCreate) ||
+      t.pendingCreate.branch !== t.branch ||
+      existing.head !== t.pendingCreate.head ||
+      existing.branch !== t.pendingCreate.branch)
+  )
+    return yield* problem("未能核对上次创建结果，已阻止重复创建，请检查远端后再手动重试", "write");
   if (!existing && t.pull) return yield* problem(`找不到原 ${pullLabel(p)}，已阻止重复创建`);
   if (existing) {
     if (existing.base !== p.base || existing.state !== "open")
@@ -37,7 +49,9 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
       return yield* problem(`${pullLabel(p)} 分支在检查后已变化，请先同步并核对远端提交`);
     if (!existing.draft) existing = yield* forge.draft(existing, true);
   }
-  yield* push(p, t, existing?.head);
+  if (yield* attempt(stopped)) return;
+  yield* push(p, t, existing?.head, stopped);
+  if (yield* attempt(stopped)) return;
   if (existing) {
     const updated = yield* forge.find(t);
     if (
@@ -52,7 +66,13 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
     existing = updated;
   }
   yield* attempt(p.assertConfig);
+  if (yield* attempt(stopped)) return;
   const body = yield* attempt(() => pullBody(t, existing?.body));
+  if (!existing && autonomous(p)) {
+    t.pendingCreate = { ...binding(t), branch: t.branch };
+    yield* attempt(() => db.save(t, "已记录草稿创建意图"));
+  }
+  if (yield* attempt(() => db.stopped(t))) return;
   t.pull = yield* forge.publish(t, body, existing);
   if (
     t.pull.state !== "open" ||
@@ -62,20 +82,31 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
     t.pull.base !== p.base
   )
     return yield* problem(`远端 ${pullLabel(p)} 与本次检查的提交不一致`);
+  delete t.pendingCreate;
   t.phase = "review";
   yield* attempt(() => db.save(t, `草稿 ${pullLabel(p)} ` + t.pull!.url));
 });
 
 // Apply remote results only after checking the PR and base they belong to.
 function evaluateChecks(p: Project, t: Task, outcome: Result.Result<readonly CiItem[], Problem>) {
-  if (Result.isFailure(outcome)) return unavailableChecks(t, outcome.failure);
+  if (Result.isFailure(outcome)) {
+    if (autonomous(p) && outcome.failure.fault === "read") {
+      delete t.ci;
+      throw outcome.failure;
+    }
+    return unavailableChecks(t, outcome.failure);
+  }
   const items = outcome.success;
   t.ci = { ...binding(t), items };
   const { status, summary } = ciVerdict(items, t.pull);
   if (status === "passed") return undefined;
   if (status === "incomplete") throw problem(summary);
   if (status === "failed") {
-    failed(p, t, { stage: "ci", summary });
+    failed(p, t, {
+      stage: "ci",
+      summary,
+      requirementIds: items.filter((i) => i.bucket === "fail").map((i) => i.name),
+    });
     return "远程必需检查失败 " + summary;
   }
   t.status = "pending";
@@ -109,6 +140,7 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   // Checks may block on the provider. Re-read the Issue and PR before
   // interpreting a failure, recording pending checks or promoting the PR.
   if (!(yield* fresh(p, t))) return;
+  if (yield* attempt(() => db.stopped(t))) return;
   const pr = t.pull;
   if (!pr.draft || pr.head !== t.head) return yield* problem("待发布的草稿已变化");
   const blocked = yield* attempt(() => evaluateChecks(p, t, items));
@@ -116,14 +148,20 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   yield* audit(t);
   if (t.status === "incomplete") return yield* problem(t.message);
   const body = yield* attempt(() => pullBody(t, pr.body, true));
+  const checkGrant = () =>
+    attempt(() => {
+      p.assertConfig();
+      db.assertStep(t);
+      if (db.stopped(t)) throw problem("已暂停发布");
+    });
   const promote = Effect.gen(function* () {
-    yield* attempt(p.assertConfig);
+    yield* checkGrant();
     const candidate = yield* forge.publish(t, body, pr);
     if (candidate.head !== t.head || candidate.state !== "open" || candidate.base !== p.base)
       return yield* problem(`${pullLabel(p)} 提交或合并目标已变化`);
     if (!sameEvidence(t.issue.number, body, candidate.body))
       return yield* problem(`远端 ${pullLabel(p)} 未返回本次验收证据，请核对正文`);
-    yield* attempt(p.assertConfig);
+    yield* checkGrant();
     if (candidate.draft) yield* forge.draft(candidate, false);
     // Switching out of draft can itself start a new required check.
     // A successful new result also belongs in the owner's copy of the
@@ -160,7 +198,7 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
       yield* clean(t, t.head);
       yield* audit(t);
       if (t.status === "incomplete") return yield* problem(t.message);
-      yield* attempt(p.assertConfig);
+      yield* checkGrant();
       const changed =
         Result.isSuccess(latest) && !sameCiEvidence(t.ci?.items, latest.success, t.pull);
       const blocked = yield* attempt(() => evaluateChecks(p, t, latest));
@@ -193,10 +231,15 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
             t.phase = "check";
           }
         }
+        if (observed && t.pull?.draft && !t.incoming && (yield* attempt(() => db.stopped(t)))) {
+          yield* attempt(() => db.save(t, "发布已暂停，保留草稿"));
+          return;
+        }
         return yield* error;
       }),
     ),
   );
+  if (!promoted) return;
   t.pull = promoted.confirmed;
   const reason = promoted.blocked;
   if (reason) {

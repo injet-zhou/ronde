@@ -1,0 +1,7 @@
+{
+  "name": "shift-planner-fixture",
+  "private": true,
+  "scripts": {
+    "check": "node --test slots.test.mjs"
+  }
+}

@@ -1,15 +1,26 @@
 import { protectedPaths } from "./maintenance.ts";
-import { seal, sealReport } from "./evidence.ts";
+import { repairInput } from "./coordination.ts";
+import { isDeepStrictEqual } from "node:util";
+import { readText } from "./files.ts";
+import { mismatch, seal, sealReport } from "./evidence.ts";
 import { Effect } from "effect";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { ask, sessionAgent, stageGuidance } from "./agent.ts";
 import { checkGap, type Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
-import { clean, commit, verifyDraft } from "./git.ts";
+import { clean, commit, git, verifyDraft } from "./git.ts";
 import { fileToolsOnly } from "./harness.ts";
 import { execute, executionStarted } from "./jobs.ts";
-import { binding, current, failed, invalidate, type Task, type CheckItem } from "./model.ts";
+import {
+  autonomous,
+  binding,
+  current,
+  failed,
+  invalidate,
+  type Task,
+  type CheckItem,
+} from "./model.ts";
 import { codexWorkerSchema, workerSchema } from "./protocol.ts";
 import { Store } from "./store.ts";
 import { fresh } from "./sync.ts";
@@ -44,6 +55,7 @@ const prepareFiles = Effect.fn("work.prepareFiles")(function* (
           (exit.error || exit.signal || "退出码 " + exit.code) +
           "\n" +
           dir,
+        exit.expired ? "budget" : "setup",
       );
     if (t.worker?.blocked) yield* verifyDraft(p, t);
     else yield* clean(t, t.head);
@@ -79,6 +91,11 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
     agent.driver === "codex" ? codexWorkerSchema : workerSchema,
     "Implement the brief in this worktree. Honor the user's answers and selected direction. " +
       "Read the raw issue and repository instructions. Address the concrete feedback if supplied. " +
+      (t.feedback?.strategy === "focus"
+        ? "The same counterexample survived a repair. Minimize its reproduction, propose a DIFFERENT falsifiable cause and explain the discriminating test in summary. Do not repeat the old fix. "
+        : t.feedback?.strategy === "split"
+          ? "A cycle was detected. Split independent failure cases, fix their shared invariant first, add regression coverage for each and describe the new hypothesis. "
+          : "") +
       "Leave edits uncommitted. Do not weaken tests or edit verificationPaths. Rule updates have a dedicated stage. The scheduler runs required checks. " +
       "If fulfilling the issue or repair specifically requires updating verificationPaths, set needsRuleUpdate to true and describe the necessary change in summary. If only those files need to change, leave the tree clean. Otherwise set needsRuleUpdate to false. " +
       (guided
@@ -128,10 +145,34 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
   if (head === t.base && !result.needsRuleUpdate)
     return yield* problem("本次执行没有形成可交付的变更");
   t.head = head;
+  if (p.coordinator) t.contentTree = yield* git(t.worktree, "rev-parse", head + "^{tree}");
   if (result.needsRuleUpdate) t.ruleRequest = { summary: result.summary, feedback: t.feedback };
   else delete t.ruleRequest;
   t.repairs = repair;
   invalidate(t);
+  // A no-op repair cannot invalidate a reproduced negative result. Only a
+  // matching, intact failure can save a review. A pass is always obtained anew.
+  if (autonomous(p) && t.feedback?.stage === "review" && !result.needsRuleUpdate) {
+    const run = t.agentRuns?.findLast((r) => r.stage === "review");
+    const prior = run?.counterexample;
+    if (run && prior && current(t, prior) && prior.input === repairInput(t)) {
+      if (
+        (yield* Effect.promise(() => mismatch({ dir: run.dir, evidence: prior.evidence }))) ||
+        !isDeepStrictEqual(
+          (yield* attempt(() => JSON.parse(readText(join(run.dir, "report.json"))))).findings,
+          t.feedback.findings,
+        )
+      )
+        return yield* problem("原审查反例与留存证据不符", "integrity");
+      failed(p, t, t.feedback);
+      return yield* attempt(() =>
+        db.save(t, "代码与执行环境未变，沿用已核对的审查反例 · " + run.dir),
+      );
+    }
+  }
+  const failedCheck = t.feedback?.checks?.[0]?.name;
+  if (autonomous(p) && failedCheck && p.checks.some((c) => c.name === failedCheck && c.retest))
+    t.retest = { name: failedCheck, head };
   delete t.feedback;
   t.phase = t.ruleRequest ? "maintain" : "check";
   yield* attempt(() =>
@@ -157,7 +198,21 @@ export const checks = Effect.fn("checks")(function* (p: Project, t: Task, stop: 
   if (!t.checks || !current(t, t.checks))
     t.checks = { ...binding(t), status: "incomplete", items: [] };
   let completed = false;
-  for (const check of p.checks) {
+  // A targeted command is feedback only. It has its own receipt, after
+  // prerequisite setup and before the ordered, unmodified full pipeline.
+  const target =
+    t.retest?.head === t.head && !t.retest?.result
+      ? p.checks.find((c) => c.name === t.retest?.name)
+      : undefined;
+  const quick = target?.retest ? { ...target, command: target.retest } : undefined;
+  const pipeline = [...p.checks];
+  if (quick)
+    pipeline.splice(
+      pipeline.findIndex((c) => c.kind !== "setup"),
+      0,
+      quick,
+    );
+  for (const check of pipeline) {
     if (t.checks.items.some((i) => i.name === check.name && i.status === "passed")) continue;
     if (stop.aborted || (completed && !(yield* fresh(p, t)))) return;
     if (!t.pending) yield* clean(t, t.head);
@@ -196,16 +251,35 @@ export const checks = Effect.fn("checks")(function* (p: Project, t: Task, stop: 
       code: exit.code,
       evidence: yield* seal(dir),
     };
-    t.checks.items = t.checks.items.filter((i) => i.name !== check.name);
-    t.checks.items.push(item);
+    if (check === quick) t.retest!.result = item;
+    else {
+      t.checks.items = t.checks.items.filter((i) => i.name !== check.name);
+      t.checks.items.push(item);
+    }
     t.checks.status = "incomplete";
     yield* clean(t, t.head);
     item.status = status;
     if (status === "failed") t.checks.status = status;
-    const description = check.name + " · " + check.command.join(" ") + " · " + exit.code;
-    if (status === "incomplete") return yield* problem(description + "\n" + output + "\n" + dir);
+    const description =
+      (check === quick ? "定向复测 " : "") +
+      check.name +
+      " · " +
+      check.command.join(" ") +
+      " · " +
+      exit.code;
+    if (status === "incomplete")
+      return yield* problem(
+        description + "\n" + output + "\n" + dir,
+        exit.expired
+          ? "budget"
+          : check.kind === "setup" && !exit.error && !exit.signal
+            ? "setup"
+            : undefined,
+      );
     if (status === "failed") {
+      const retest = t.retest;
       failed(p, t, { stage: "check", summary: description + "\n" + output, checks: [item] });
+      if (check === quick) t.retest = retest;
       yield* attempt(() => db.save(t, "检查失败 · " + dir));
       return;
     }

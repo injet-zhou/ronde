@@ -166,6 +166,21 @@ ronde init --forge gitlab --gitlab-url https://forge.example.net:8443/gitlab \
 
 给运行 Ronde 的进程设置 `GITLAB_TOKEN`，也可使用 `GLAB_TOKEN`。令牌需要能读 Issue 和 CI、创建和编辑 MR。Git 推送仍使用 Git 自己的 SSH 密钥或凭据助手。先运行 `ronde doctor` 和 `ronde sync`，核对站点、项目和 Issue 编号。具体权限、内网证书与 CI 规则见 [GitLab 接入说明](docs/operations.md#gitlab)。
 
+### 让一个 Issue 持续执行到就绪
+
+新仓库初始化时可加 `--coordinator pilot`。已有仓库可在 `.git/ronde/config.json` 加入 `"coordinator": {"mode": "pilot"}`。单项授权会跨重启保留。试点中的批量调度只接续已经授权的任务，未授权的旧任务保留原状。
+
+```sh
+ronde sync
+ronde run --issue 42
+ronde coordinator 42
+ronde run --watch
+```
+
+在另一个终端执行 `ronde pause 42` 可停掉后续派发，`ronde run --issue 42` 可重新授权。工作台的「协调中心」显示当前等待原因、重试时间、重复故障和动作回执。需要产品决定、断言审批或最终合并时仍由用户处理。
+
+先记录建议可用 `observe`，逐步开放恢复策略可用 `adaptive`。独立修复 Ronde 还需要单独授权。请参阅[协调器与监护手册](docs/coordinator.md)和[同模型耗时对照](docs/benchmarks/coordinator.md)。
+
 ### 为不同阶段选择执行器
 
 省略 `--agent` 时仍使用 Codex。可以把 `agent` 设为 Pi 或 OpenCode，也可只在 `stageAgents` 中指定需要替换的阶段。下面的片段让 Pi 实现、OpenCode 独立审查，其余阶段沿用默认执行器。模型标识要与本机已登录的提供方匹配。

@@ -28,7 +28,7 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
   const api = "/internal/gitlab/api/v4/projects/" + encodeURIComponent(project);
   const mrs = new Map<number, MergeRequest>();
   const calls: string[] = [];
-  const network = { dropLinks: 0 };
+  const network = { dropLinks: 0, lostCreate: false, hideNew: false, unavailableJobs: 0 };
   const errors: unknown[] = [];
   const pipeline = { status: "success", failedHead: undefined as string | undefined, rerun: false };
   const tip = (branch: string) => f.git("--git-dir", f.remote, "rev-parse", branch);
@@ -129,8 +129,13 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
           return send([{ ...issue(1), link_type: "is_blocked_by" }]);
         }
         if (path === "/merge_requests") {
+          if (network.hideNew) return send([]);
           const branch = params.get("source_branch");
           return send([...mrs.values()].filter((row) => row.source_branch === branch).map(remote));
+        }
+        if (path === "/pipelines/841/jobs" && network.unavailableJobs > 0) {
+          network.unavailableJobs--;
+          return send({}, 503);
         }
         if (/^\/pipelines\/84[12]\/jobs$/.test(path))
           return send([
@@ -153,6 +158,10 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
         assert.ok(!body.description.includes(token));
         const created = { ...body, iid, state: "opened", draft: true, merged_at: null };
         mrs.set(iid, created);
+        if (network.lostCreate) {
+          network.hideNew = true;
+          return send({}, 502);
+        }
         return send(remote(created), 201);
       }
       if (/^\/merge_requests\/4[12]$/.test(path)) {

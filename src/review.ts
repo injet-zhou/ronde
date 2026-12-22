@@ -1,3 +1,4 @@
+import { repairInput } from "./coordination.ts";
 import { mismatch, sealReport } from "./evidence.ts";
 import { needsMaintenance } from "./maintenance.ts";
 import { Effect } from "effect";
@@ -7,6 +8,7 @@ import { fileToolsOnly } from "./harness.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean, diff } from "./git.ts";
 import {
+  autonomous,
   binding,
   current,
   currentPolicy,
@@ -42,7 +44,11 @@ function requestRepair(p: Project, t: Task, report: Review) {
   )
     return false;
   const run = t.agentRuns?.at(-1);
-  if (report.gaps.length && run && run.dir === t.review?.dir) run.gapEvidence = t.review.evidence;
+  if (run && run.dir === t.review?.dir) {
+    if (autonomous(p))
+      run.counterexample = { ...binding(t), input: repairInput(t), evidence: t.review.evidence };
+    else if (report.gaps.length) run.gapEvidence = t.review.evidence;
+  }
   failed(p, t, {
     stage: "review",
     summary: report.summary + "\n" + report.findings.map((f) => f.actual).join("\n"),
@@ -216,6 +222,7 @@ export const verify = Effect.fn("verify")(function* (p: Project, t: Task) {
   if (result.status === "failed" && failures.length && result.findings.length && !gaps.length) {
     failed(p, t, {
       stage: "verify",
+      requirementIds: failures,
       summary:
         failures.join(", ") +
         " · " +

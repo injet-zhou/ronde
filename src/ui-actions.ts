@@ -26,6 +26,7 @@ const task = { id: positive, revision: nonnegative };
 const decision = { ...task, added: S.optionalKey(S.String) };
 const plan = { ...decision, version: positive };
 const actions = S.Union([
+  S.Struct({ action: S.Literal("pause"), ...task }),
   S.Struct({ action: S.Literal("agent"), ...task, execution: executionChange }),
   S.Struct({ action: S.Literal("mcp"), ...task, mcp: mcpRequest }),
   S.Struct({ action: S.Literal("choose"), ...plan, index: positive }),
@@ -88,6 +89,11 @@ function perform(p: Project, a: typeof actions.Type) {
   const id = a.id;
   const added = "added" in a && a.added !== undefined ? minutes(a.added) : undefined;
   switch (a.action) {
+    case "pause":
+      return Effect.gen(function* () {
+        const db = yield* Store;
+        yield* attempt(() => db.pause(id, rev));
+      });
     case "agent":
       return Effect.gen(function* () {
         const db = yield* Store;
@@ -242,7 +248,8 @@ export function controller(p: Project, slots = new WorkerPool(p.maxWorkers)) {
         await steps.terminate(t, a.run);
         return { ok: true };
       }
-      if (t.running || issues.has(a.id)) throw problem("任务正在运行，请等待当前阶段结束。");
+      if (a.action !== "pause" && (t.running || issues.has(a.id)))
+        throw problem("任务正在运行，请等待当前阶段结束。");
       if (a.action === "depend" && (a.id === a.on || t.proposal || t.pending || t.recordedStatus))
         throw problem("当前无法调整这个依赖，请先核对任务状态。");
       writing.add(a.id);
@@ -259,7 +266,7 @@ export function controller(p: Project, slots = new WorkerPool(p.maxWorkers)) {
       if (a.action === "stop") {
         const { job, stop } = running.get(a.job)!;
         job.stopping = true;
-        stop.abort();
+        stop.abort(job.issue ? "pause-issue" : undefined);
         return job;
       }
       const start =

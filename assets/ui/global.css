@@ -505,3 +505,49 @@ body.global {
     display: none;
   }
 }
+
+#global-coordinator {
+  margin: 24px 0;
+  line-height: 1.6;
+}
+#global-coordinator summary {
+  font-weight: 600;
+  font-size: 16px;
+  cursor: pointer;
+}
+#global-incidents {
+  margin-top: 12px;
+  font-size: 14px;
+}
+#global-incidents a {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr) auto 20px;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+#global-incidents a:hover {
+  color: var(--blue);
+}
+#global-incidents span:last-of-type {
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 660px) {
+  #global-incidents a {
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+  #global-incidents span:last-of-type {
+    grid-column: 1/-1;
+  }
+  #global-incidents a .icon {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  #global-incidents span {
+    grid-column: 1;
+  }
+}

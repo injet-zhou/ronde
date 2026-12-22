@@ -44,6 +44,7 @@ export function audit(t: Task) {
     const pause = (file: string, phase: "check" | "review" | "maintain" | "verify") => {
       t.phase = phase;
       t.status = "incomplete";
+      t.integrityFault = true;
       t.message = "证据缺失或内容已变更 " + file + "\n请核对后执行 ronde retry " + t.issue.number;
       delete t.ci;
       if (phase === "check" || phase === "review") delete t.review;

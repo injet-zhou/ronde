@@ -2171,3 +2171,25 @@ footer .dot {
     padding-block: var(--space-1);
   }
 }
+
+@media (max-width: 1200px) {
+  .mast .switcher a {
+    min-width: 0;
+    padding-inline: 10px;
+  }
+}
+@media (min-width: 661px) and (max-width: 1020px), (max-width: 425px) and (min-height: 611px) {
+  .mast .switcher a {
+    padding-inline: 7px;
+    gap: 0;
+  }
+  .mast .switcher .icon {
+    display: none;
+  }
+}
+@media (max-width: 660px) and (min-height: 611px) {
+  .mast .switcher a {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+}

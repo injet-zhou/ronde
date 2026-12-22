@@ -278,3 +278,64 @@ test("self-managed GitLab from labelled issues through MR checks, withdrawal, me
   assert.equal(await visible.count(), 1);
   assert.equal(await visible.getAttribute("href"), "#issue-2");
 });
+
+test("an adaptive pilot reconciles GitLab's delayed POST and transient CI without creating another MR", async (t) => {
+  const entry = process.argv.includes("--package")
+    ? installPackage(t, "ronde-gitlab-recovery-").bin
+    : entrypoint;
+  const f = lab(
+    t,
+    [],
+    { checks: green, coordinator: { mode: "adaptive", backoffSeconds: 1 } },
+    entry,
+  );
+  enableVerify(f);
+  const { network, calls, mrs, pipeline } = await offlineGitlab(
+    t,
+    f,
+    process.argv.includes("--tls"),
+  );
+  f.setup(worker + review + verification);
+  const command = async (...args: string[]) => {
+    const { stdout } = await promisify(execFile)(process.execPath, [entry, ...args, "--json"], {
+      cwd: f.repo,
+      env: f.env,
+      timeout: 45000,
+    });
+    return JSON.parse(stdout);
+  };
+  const center = () => command("coordinator", "1");
+  const next = async () => {
+    const action = (await center()).records.at(-1);
+    assert.equal(action.status, "scheduled", JSON.stringify(action));
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, Date.parse(action.nextAt) - Date.now() + 25)),
+    );
+    await command("run");
+  };
+  network.lostCreate = true;
+  await command("run", "--issue", "1");
+  assert.equal(mrs.get(41)?.draft, true);
+  assert.equal((await center()).records.at(-1).kind, "write");
+  network.hideNew = false;
+  network.unavailableJobs = 1;
+  await next();
+  const ci = await center();
+  assert.equal(ci.records[0].status, "verified", JSON.stringify(ci.records));
+  assert.equal(ci.records.at(-1).kind, "read");
+  assert.equal(mrs.get(41)?.draft, true);
+  assert.equal(pipeline.status, "success");
+  await next();
+  const after = await center();
+  assert.equal(after.tasks[0].status, "ready");
+  assert.equal(after.metrics.recovered, 2);
+  assert.equal(mrs.get(41)?.draft, false);
+  assert.equal(mrs.size, 1);
+  assert.equal(calls.filter((r) => r === "POST /merge_requests").length, 1);
+  assert.equal((await command("audit", "1")).ok, true);
+  assert.ok(f.requests().every((r) => r.issue.number === 1));
+  assert.deepEqual(
+    f.requests().map((r) => r.stage),
+    ["assess", "implement", "review", "verify"],
+  );
+});

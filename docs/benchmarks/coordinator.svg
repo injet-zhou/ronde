@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="755" viewBox="0 0 1040 755" role="img" aria-labelledby="title desc">
+<title id="title">同一 Issue 的交付耗时，按模型会话职责拆分</title>
+<desc id="desc">每组两条横向条形。同组按实际运行顺序，从上至下。灰色为检查、提交、网络及其他开销。各组精确数值见正文表格。</desc>
+<rect width="1040" height="755" fill="#fff"/>
+<g font-family="'Noto Sans CJK SC','PingFang SC',system-ui,sans-serif" font-size="15" fill="#243344">
+<text x="18" y="28" font-size="19" font-weight="700">交付耗时（秒）</text>
+<rect x="212" y="16" width="12" height="12" rx="2" fill="#6899d4"/><text x="232" y="28">需求分析</text>
+<rect x="314" y="16" width="12" height="12" rx="2" fill="#1761ad"/><text x="334" y="28">实现</text>
+<rect x="386" y="16" width="12" height="12" rx="2" fill="#7947be"/><text x="406" y="28">修复</text>
+<rect x="458" y="16" width="12" height="12" rx="2" fill="#008374"/><text x="478" y="28">独立审查</text>
+<rect x="560" y="16" width="12" height="12" rx="2" fill="#54b8a4"/><text x="580" y="28">独立验收</text>
+<rect x="662" y="16" width="12" height="12" rx="2" fill="#c47923"/><text x="682" y="28">单 Agent 首轮</text>
+<rect x="854" y="16" width="12" height="12" rx="2" fill="#c7cdd6"/><text x="874" y="28">其他步骤</text>
+<text x="159" y="62" text-anchor="middle" fill="#46596c">0</text><path d="M159 74V719" stroke="#dce3ec"/>
+<text x="311" y="62" text-anchor="middle" fill="#46596c">30</text><path d="M311 74V719" stroke="#dce3ec"/>
+<text x="463" y="62" text-anchor="middle" fill="#46596c">60</text><path d="M463 74V719" stroke="#dce3ec"/>
+<text x="615" y="62" text-anchor="middle" fill="#46596c">90</text><path d="M615 74V719" stroke="#dce3ec"/>
+<text x="767" y="62" text-anchor="middle" fill="#46596c">120</text><path d="M767 74V719" stroke="#dce3ec"/>
+<text x="919" y="62" text-anchor="middle" fill="#46596c">150</text><path d="M919 74V719" stroke="#dce3ec"/>
+<text x="18" y="105" font-weight="600">01</text>
+    <text x="18" y="131" fill="#46596c" font-size="13">探索</text>
+<text x="145" y="99" text-anchor="end">Ronde</text>
+<rect x="159.000" y="80" width="83.433" height="26" fill="#6899d4"><title>需求分析 16.47 秒</title></rect>
+<rect x="242.433" y="80" width="113.676" height="26" fill="#1761ad"><title>实现 22.44 秒</title></rect>
+<rect x="356.109" y="80" width="184.862" height="26" fill="#008374"><title>独立审查 36.49 秒</title></rect>
+<rect x="540.971" y="80" width="211.128" height="26" fill="#54b8a4"><title>独立验收 41.67 秒</title></rect>
+<rect x="752.099" y="80" width="23.535" height="26" fill="#c7cdd6"><title>其他步骤 4.64 秒</title></rect>
+<text x="784.6335999999999" y="99" font-weight="600">121.70</text>
+<text x="145" y="135" text-anchor="end">单 Agent</text>
+<rect x="159.000" y="116" width="143.620" height="26" fill="#c47923"><title>单 Agent 首轮 28.35 秒</title></rect>
+<rect x="302.620" y="116" width="15.732" height="26" fill="#c7cdd6"><title>其他步骤 3.10 秒</title></rect>
+<text x="327.3517333333333" y="135" font-weight="600">31.45</text>
+<path d="M16 164H1020" stroke="#e9edf2"/>
+<text x="18" y="210" font-weight="600">02</text>
+    <text x="18" y="236" fill="#46596c" font-size="13">探索</text>
+<text x="145" y="204" text-anchor="end">单 Agent</text>
+<rect x="159.000" y="185" width="162.569" height="26" fill="#c47923"><title>单 Agent 首轮 32.09 秒</title></rect>
+<rect x="321.569" y="185" width="16.284" height="26" fill="#c7cdd6"><title>其他步骤 3.21 秒</title></rect>
+<text x="346.85333333333335" y="204" font-weight="600">35.30</text>
+<text x="145" y="240" text-anchor="end">Ronde</text>
+<rect x="159.000" y="221" width="65.872" height="26" fill="#6899d4"><title>需求分析 13.00 秒</title></rect>
+<rect x="224.872" y="221" width="66.936" height="26" fill="#1761ad"><title>实现 13.21 秒</title></rect>
+<rect x="291.807" y="221" width="170.731" height="26" fill="#008374"><title>独立审查 33.70 秒</title></rect>
+<rect x="462.539" y="221" width="132.078" height="26" fill="#54b8a4"><title>独立验收 26.07 秒</title></rect>
+<rect x="594.617" y="221" width="23.616" height="26" fill="#c7cdd6"><title>其他步骤 4.66 秒</title></rect>
+<text x="627.2325333333333" y="240" font-weight="600">90.64</text>
+<path d="M16 269H1020" stroke="#e9edf2"/>
+<text x="18" y="315" font-weight="600">03</text>
+    <text x="18" y="341" fill="#46596c" font-size="13">前版</text>
+<text x="145" y="309" text-anchor="end">单 Agent</text>
+<rect x="159.000" y="290" width="224.864" height="26" fill="#c47923"><title>单 Agent 首轮 44.38 秒</title></rect>
+<rect x="383.864" y="290" width="16.375" height="26" fill="#c7cdd6"><title>其他步骤 3.23 秒</title></rect>
+<text x="409.23920000000004" y="309" font-weight="600">47.61</text>
+<text x="145" y="345" text-anchor="end">Ronde</text>
+<rect x="159.000" y="326" width="90.171" height="26" fill="#6899d4"><title>需求分析 17.80 秒</title></rect>
+<rect x="249.171" y="326" width="115.555" height="26" fill="#1761ad"><title>实现 22.81 秒</title></rect>
+<rect x="364.727" y="326" width="171.790" height="26" fill="#008374"><title>独立审查 33.91 秒</title></rect>
+<rect x="536.517" y="326" width="194.879" height="26" fill="#54b8a4"><title>独立验收 38.46 秒</title></rect>
+<rect x="731.397" y="326" width="23.459" height="26" fill="#c7cdd6"><title>其他步骤 4.63 秒</title></rect>
+<text x="763.8552" y="345" font-weight="600">117.60</text>
+<path d="M16 374H1020" stroke="#e9edf2"/>
+<text x="18" y="420" font-weight="600">06</text>
+    <text x="18" y="446" fill="#46596c" font-size="13">前版</text>
+<text x="145" y="414" text-anchor="end">单 Agent</text>
+<rect x="159.000" y="395" width="145.971" height="26" fill="#c47923"><title>单 Agent 首轮 28.81 秒</title></rect>
+<rect x="304.971" y="395" width="15.854" height="26" fill="#c7cdd6"><title>其他步骤 3.13 秒</title></rect>
+<text x="329.82426666666663" y="414" font-weight="600">31.94</text>
+<text x="145" y="450" text-anchor="end">Ronde</text>
+<rect x="159.000" y="431" width="64.337" height="26" fill="#6899d4"><title>需求分析 12.70 秒</title></rect>
+<rect x="223.337" y="431" width="103.816" height="26" fill="#1761ad"><title>实现 20.49 秒</title></rect>
+<rect x="327.153" y="431" width="149.710" height="26" fill="#7947be"><title>修复 29.55 秒</title></rect>
+<rect x="476.862" y="431" width="107.231" height="26" fill="#008374"><title>独立审查 21.16 秒</title></rect>
+<rect x="584.093" y="431" width="293.851" height="26" fill="#54b8a4"><title>独立验收 58.00 秒</title></rect>
+<rect x="877.945" y="431" width="24.872" height="26" fill="#c7cdd6"><title>其他步骤 4.91 秒</title></rect>
+<text x="911.8170666666666" y="450" font-weight="600">146.81</text>
+<path d="M16 479H1020" stroke="#e9edf2"/>
+<text x="18" y="525" font-weight="600">08</text>
+    <text x="18" y="551" fill="#46596c" font-size="13">终版</text>
+<text x="145" y="519" text-anchor="end">Ronde</text>
+<rect x="159.000" y="500" width="71.845" height="26" fill="#6899d4"><title>需求分析 14.18 秒</title></rect>
+<rect x="230.845" y="500" width="166.106" height="26" fill="#1761ad"><title>实现 32.78 秒</title></rect>
+<rect x="396.951" y="500" width="108.493" height="26" fill="#008374"><title>独立审查 21.41 秒</title></rect>
+<rect x="505.443" y="500" width="176.046" height="26" fill="#54b8a4"><title>独立验收 34.75 秒</title></rect>
+<rect x="681.490" y="500" width="22.263" height="26" fill="#c7cdd6"><title>其他步骤 4.39 秒</title></rect>
+<text x="712.7527999999999" y="519" font-weight="600">107.52</text>
+<text x="145" y="555" text-anchor="end">单 Agent</text>
+<rect x="159.000" y="536" width="119.244" height="26" fill="#c47923"><title>单 Agent 首轮 23.54 秒</title></rect>
+<rect x="278.244" y="536" width="255.821" height="26" fill="#7947be"><title>修复 50.49 秒</title></rect>
+<rect x="534.065" y="536" width="16.436" height="26" fill="#c7cdd6"><title>其他步骤 3.24 秒</title></rect>
+<text x="559.5013333333334" y="555" font-weight="600">77.27</text>
+<path d="M16 584H1020" stroke="#e9edf2"/>
+<text x="18" y="630" font-weight="600">09</text>
+    <text x="18" y="656" fill="#46596c" font-size="13">终版</text>
+<text x="145" y="624" text-anchor="end">单 Agent</text>
+<rect x="159.000" y="605" width="112.450" height="26" fill="#c47923"><title>单 Agent 首轮 22.19 秒</title></rect>
+<rect x="271.450" y="605" width="418.142" height="26" fill="#7947be"><title>修复 82.53 秒</title></rect>
+<rect x="689.591" y="605" width="16.573" height="26" fill="#c7cdd6"><title>其他步骤 3.27 秒</title></rect>
+<text x="715.1645333333335" y="624" font-weight="600">107.99</text>
+<text x="145" y="660" text-anchor="end">Ronde</text>
+<rect x="159.000" y="641" width="87.430" height="26" fill="#6899d4"><title>需求分析 17.26 秒</title></rect>
+<rect x="246.430" y="641" width="122.927" height="26" fill="#1761ad"><title>实现 24.26 秒</title></rect>
+<rect x="369.358" y="641" width="91.266" height="26" fill="#008374"><title>独立审查 18.01 秒</title></rect>
+<rect x="460.624" y="641" width="147.668" height="26" fill="#54b8a4"><title>独立验收 29.14 秒</title></rect>
+<rect x="608.292" y="641" width="24.320" height="26" fill="#c7cdd6"><title>其他步骤 4.80 秒</title></rect>
+<text x="641.6117333333334" y="660" font-weight="600">93.48</text>
+<text x="18" y="742" fill="#46596c" font-size="14">同组按实际执行顺序排列。各色区段按职责汇总，灰色包含检查、提交、远端确认和进程开销。</text></g></svg>

@@ -14,6 +14,7 @@ export type ExecOptions = {
   input?: string;
   timeoutMs?: number;
   outputFd?: number;
+  stderrFd?: number | "ignore";
   onIpc?: (child: ChildProcess) => void;
   onSpawn?: (pid: number) => void;
   track?: boolean;
@@ -40,7 +41,7 @@ function invoke(command: readonly string[], options: ExecOptions) {
       stdio: [
         input === undefined ? "ignore" : "pipe",
         outputFd ?? "pipe",
-        outputFd ?? "pipe",
+        options.stderrFd ?? outputFd ?? "pipe",
         ...(options.onIpc ? ["ipc" as const] : []),
       ],
       env: {

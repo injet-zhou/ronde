@@ -17,6 +17,30 @@ export const text = S.String.check(S.isPattern(/\S/));
 const positive = S.Int.check(S.isBetween({ minimum: 1, maximum: 86400 }));
 const command = S.NonEmptyArray(text.check(S.isPattern(/^[^\0]*$/)));
 const agentSchema = S.Struct({ driver, command, model: S.optionalKey(model) });
+const coordinator = S.Struct({
+  mode: S.Literals(["observe", "pilot", "adaptive"]),
+  maxDiagnoses: S.optionalKey(S.Int.check(S.isBetween({ minimum: 0, maximum: 1000 }))),
+  maxSeconds: S.optionalKey(S.Int.check(S.isBetween({ minimum: 1, maximum: 31_536_000 }))),
+  maxTokens: S.optionalKey(S.Int.check(S.isBetween({ minimum: 1, maximum: 1_000_000_000 }))),
+  backoffSeconds: S.optionalKey(positive),
+  stallSeconds: S.optionalKey(positive),
+  improvement: S.optionalKey(
+    S.Struct({
+      signature: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)),
+      policy: text,
+    }),
+  ),
+  releases: S.optionalKey(
+    S.Array(
+      S.Struct({
+        signature: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)),
+        revision: S.String.check(S.isPattern(/^[a-f0-9]{40}([a-f0-9]{24})?$/)),
+        at: text,
+      }),
+    ),
+  ),
+  agent: S.optionalKey(agentSchema),
+});
 const stageSchema = S.Struct({
   driver: S.optionalKey(driver),
   command: S.optionalKey(command),
@@ -37,12 +61,14 @@ const configSchema = S.Struct({
   timeoutSeconds: positive,
   stageTimeoutSeconds: S.optionalKey(S.Record(agentStage, S.optionalKey(positive))),
   agent: agentSchema,
+  coordinator: S.optionalKey(coordinator),
   mcp: S.optionalKey(mcpPolicy),
   stageAgents: S.optionalKey(S.Record(agentStage, S.optionalKey(stageSchema))),
   checks: S.Array(
     S.Struct({
       name: text,
       command,
+      retest: S.optionalKey(command),
       kind: S.optionalKey(S.Literals(["setup", "check"])),
       incompleteExitCodes: S.optionalKey(
         S.Array(S.Int.check(S.isBetween({ minimum: 1, maximum: 255 }))),
@@ -101,6 +127,14 @@ function readPolicy(raw: unknown, root: string): Config {
   }
   if (policy.mcp) validateCatalog(policy.mcp.servers);
   validateAgentModel(policy.agent);
+  if (policy.coordinator?.agent) validateAgentModel(policy.coordinator.agent);
+  if (
+    policy.coordinator?.improvement &&
+    (!isAbsolute(policy.coordinator.improvement.policy) || policy.coordinator.mode !== "adaptive")
+  )
+    throw problem("独立改进任务要求 adaptive 和预授权策略的绝对路径");
+  if (policy.coordinator?.releases?.some((r) => !Number.isFinite(Date.parse(r.at))))
+    throw problem("改进发布时间无效");
   for (const stage of agentStage.literals) repositoryAgent(policy, stage);
   if (
     policy.forge !== "gitlab" &&
@@ -115,6 +149,8 @@ function readPolicy(raw: unknown, root: string): Config {
     throw problem("使用具体的目标分支名");
   if (new Set(policy.checks.map((c) => c.name)).size !== policy.checks.length)
     throw problem("检查名称不能重复");
+  if (policy.checks.some((c) => c.kind === "setup" && c.retest))
+    throw problem("准备步骤不能配置定向复测");
   if (!policy.remoteChecks && policy.requiredContexts?.length)
     throw problem("requiredContexts 需要启用 remoteChecks");
   const path = (file: string) => {
@@ -348,6 +384,7 @@ export function initialize(
     base?: string;
     label?: string;
     verify?: string;
+    coordinator?: string;
     forge?: string;
     "gitlab-url"?: string;
     "gitlab-ssh-host"?: string;
@@ -367,6 +404,7 @@ export function initialize(
       base,
       remote: "origin",
       label: options.label ?? "agent-ready",
+      ...(options.coordinator ? { coordinator: { mode: options.coordinator } } : {}),
       maxWorkers: 10,
       maxRepairs: 2,
       pollSeconds: 60,
@@ -397,6 +435,7 @@ export function initialize(
     base: config.base,
     label: config.label,
     agent: config.agent,
+    coordinator: config.coordinator?.mode,
     verifySkill: config.verifySkill,
     featureMap: config.featureMap,
     checks: config.checks.map((c) => c.name),

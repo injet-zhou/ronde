@@ -1,0 +1,1525 @@
+{
+  "summary": [
+    {
+      "arm": "ronde",
+      "attempted": 9,
+      "completed": 8,
+      "interrupted": 1,
+      "paired": 6,
+      "medianMs": 112560,
+      "medianLocalReadyMs": 109851.5,
+      "medianReportedTokens": 84033,
+      "unknownUsage": 0
+    },
+    {
+      "arm": "solo",
+      "attempted": 9,
+      "completed": 7,
+      "interrupted": 0,
+      "paired": 6,
+      "medianMs": 41456.5,
+      "medianLocalReadyMs": 38622.5,
+      "medianReportedTokens": 27423.5,
+      "unknownUsage": 0
+    }
+  ],
+  "pairedMedianExtraMs": 62664,
+  "pairedMedianRatio": 2.518812706125859,
+  "pairs": [
+    {
+      "round": "pair01",
+      "first": "ronde",
+      "extraMs": 90253,
+      "ratio": 3.8696384852627896
+    },
+    {
+      "round": "pair02",
+      "first": "solo",
+      "extraMs": 55338,
+      "ratio": 2.5676487252124645
+    },
+    {
+      "round": "pair03",
+      "first": "solo",
+      "extraMs": 69990,
+      "ratio": 2.469976687039254
+    },
+    {
+      "round": "pair06",
+      "first": "solo",
+      "extraMs": 114867,
+      "ratio": 4.596449481824728
+    },
+    {
+      "round": "pair08",
+      "first": "ronde",
+      "extraMs": 30247,
+      "ratio": 1.3914455804322505
+    },
+    {
+      "round": "pair09",
+      "first": "solo",
+      "extraMs": -14517,
+      "ratio": 0.8655746205772596
+    }
+  ],
+  "builds": [
+    {
+      "sourceDigest": null,
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 106171,
+          "medianLocalReadyMs": 103328,
+          "medianReportedTokens": 71141.5,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 33375.5,
+          "medianLocalReadyMs": 30577.5,
+          "medianReportedTokens": 26566.5,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": 72795.5,
+      "pairedMedianRatio": 3.2186436052376273,
+      "pairs": [
+        {
+          "round": "pair01",
+          "first": "ronde",
+          "extraMs": 90253,
+          "ratio": 3.8696384852627896
+        },
+        {
+          "round": "pair02",
+          "first": "solo",
+          "extraMs": 55338,
+          "ratio": 2.5676487252124645
+        }
+      ]
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 5,
+          "completed": 4,
+          "interrupted": 1,
+          "paired": 2,
+          "medianMs": 132204.5,
+          "medianLocalReadyMs": 129455.5,
+          "medianReportedTokens": 103450.5,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 5,
+          "completed": 3,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 39776,
+          "medianLocalReadyMs": 36979.5,
+          "medianReportedTokens": 22363.5,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": 92428.5,
+      "pairedMedianRatio": 3.533213084431991,
+      "pairs": [
+        {
+          "round": "pair03",
+          "first": "solo",
+          "extraMs": 69990,
+          "ratio": 2.469976687039254
+        },
+        {
+          "round": "pair06",
+          "first": "solo",
+          "extraMs": 114867,
+          "ratio": 4.596449481824728
+        }
+      ]
+    },
+    {
+      "sourceDigest": "66945f6845dc97ac8d86f6620fcb4c760c1f261e01df71ffaef9faba004358de",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 100496.5,
+          "medianLocalReadyMs": 97712.5,
+          "medianReportedTokens": 94959,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 92631.5,
+          "medianLocalReadyMs": 89727,
+          "medianReportedTokens": 75177,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": 7865,
+      "pairedMedianRatio": 1.128510100504755,
+      "pairs": [
+        {
+          "round": "pair08",
+          "first": "ronde",
+          "extraMs": 30247,
+          "ratio": 1.3914455804322505
+        },
+        {
+          "round": "pair09",
+          "first": "solo",
+          "extraMs": -14517,
+          "ratio": 0.8655746205772596
+        }
+      ]
+    }
+  ],
+  "protocols": [
+    {
+      "runner": "original",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 3,
+          "completed": 3,
+          "interrupted": 0,
+          "paired": 3,
+          "medianMs": 117603,
+          "medianLocalReadyMs": 114824,
+          "medianReportedTokens": 74624,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 3,
+          "completed": 3,
+          "interrupted": 0,
+          "paired": 3,
+          "medianMs": 35300,
+          "medianLocalReadyMs": 32482,
+          "medianReportedTokens": 21854,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": 69990,
+      "pairedMedianRatio": 2.5676487252124645,
+      "pairs": [
+        {
+          "round": "pair01",
+          "first": "ronde",
+          "extraMs": 90253,
+          "ratio": 3.8696384852627896
+        },
+        {
+          "round": "pair02",
+          "first": "solo",
+          "extraMs": 55338,
+          "ratio": 2.5676487252124645
+        },
+        {
+          "round": "pair03",
+          "first": "solo",
+          "extraMs": 69990,
+          "ratio": 2.469976687039254
+        }
+      ]
+    },
+    {
+      "runner": "resumed",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 1,
+          "completed": 1,
+          "interrupted": 1,
+          "paired": 0,
+          "medianMs": null,
+          "medianLocalReadyMs": null,
+          "medianReportedTokens": null,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 0,
+          "completed": 0,
+          "interrupted": 0,
+          "paired": 0,
+          "medianMs": null,
+          "medianLocalReadyMs": null,
+          "medianReportedTokens": null,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": null,
+      "pairedMedianRatio": null,
+      "pairs": []
+    },
+    {
+      "runner": "bounded-v2",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 0,
+          "completed": 0,
+          "interrupted": 0,
+          "paired": 0,
+          "medianMs": null,
+          "medianLocalReadyMs": null,
+          "medianReportedTokens": null,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 1,
+          "completed": 0,
+          "interrupted": 0,
+          "paired": 0,
+          "medianMs": null,
+          "medianLocalReadyMs": null,
+          "medianReportedTokens": null,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": null,
+      "pairedMedianRatio": null,
+      "pairs": []
+    },
+    {
+      "runner": "bounded-v3",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 1,
+          "completed": 1,
+          "interrupted": 0,
+          "paired": 0,
+          "medianMs": null,
+          "medianLocalReadyMs": null,
+          "medianReportedTokens": null,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 1,
+          "completed": 0,
+          "interrupted": 0,
+          "paired": 0,
+          "medianMs": null,
+          "medianLocalReadyMs": null,
+          "medianReportedTokens": null,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": null,
+      "pairedMedianRatio": null,
+      "pairs": []
+    },
+    {
+      "runner": "bounded-v4",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 2,
+          "completed": 1,
+          "interrupted": 0,
+          "paired": 1,
+          "medianMs": 146806,
+          "medianLocalReadyMs": 144087,
+          "medianReportedTokens": 122614,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 1,
+          "medianMs": 31939,
+          "medianLocalReadyMs": 29196,
+          "medianReportedTokens": 23568,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": 114867,
+      "pairedMedianRatio": 4.596449481824728,
+      "pairs": [
+        {
+          "round": "pair06",
+          "first": "solo",
+          "extraMs": 114867,
+          "ratio": 4.596449481824728
+        }
+      ]
+    },
+    {
+      "runner": "bounded-v5",
+      "summary": [
+        {
+          "arm": "ronde",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 100496.5,
+          "medianLocalReadyMs": 97712.5,
+          "medianReportedTokens": 94959,
+          "unknownUsage": 0
+        },
+        {
+          "arm": "solo",
+          "attempted": 2,
+          "completed": 2,
+          "interrupted": 0,
+          "paired": 2,
+          "medianMs": 92631.5,
+          "medianLocalReadyMs": 89727,
+          "medianReportedTokens": 75177,
+          "unknownUsage": 0
+        }
+      ],
+      "pairedMedianExtraMs": 7865,
+      "pairedMedianRatio": 1.128510100504755,
+      "pairs": [
+        {
+          "round": "pair08",
+          "first": "ronde",
+          "extraMs": 30247,
+          "ratio": 1.3914455804322505
+        },
+        {
+          "round": "pair09",
+          "first": "solo",
+          "extraMs": -14517,
+          "ratio": 0.8655746205772596
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "round": "pair01",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair01-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 141,
+        "workflow": 118251,
+        "localReady": 118872,
+        "acceptance": 119266,
+        "push": 120939,
+        "verified": 121704
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T13:53:29.583Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 16467,
+          "tokens": 11161,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 22436,
+          "tokens": 20352,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 36486,
+          "tokens": 20275,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 41670,
+          "tokens": 22836,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 0,
+      "incidents": 0,
+      "recovered": 0,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "67eae039336c9102fae3546982299e1ea0009656",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/1",
+      "remoteRef": "refs/merge-requests/1/head",
+      "success": true,
+      "elapsedMs": 121704,
+      "usage": {
+        "tokens": 74624,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T13:55:31.288Z",
+      "decisions": []
+    },
+    {
+      "round": "pair01",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair01-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 139,
+        "agent1": 28485,
+        "workflow": 28673,
+        "localReady": 28673,
+        "acceptance": 29058,
+        "push": 30681,
+        "verified": 31451
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T13:55:46.124Z",
+      "sessions": 1,
+      "head": "09a436676f7c680cdb482d0d7e87abbceae6a249",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/2",
+      "remoteRef": "refs/merge-requests/2/head",
+      "success": true,
+      "elapsedMs": 31451,
+      "usage": {
+        "tokens": 21854,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T13:56:17.576Z"
+    },
+    {
+      "round": "pair02",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair02-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 213,
+        "agent1": 32299,
+        "workflow": 32481,
+        "localReady": 32482,
+        "acceptance": 32875,
+        "push": 34538,
+        "verified": 35300
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T13:56:34.056Z",
+      "sessions": 1,
+      "head": "58f956b86396187e4f7b33a846790b9029668e04",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/3",
+      "remoteRef": "refs/merge-requests/3/head",
+      "success": true,
+      "elapsedMs": 35300,
+      "usage": {
+        "tokens": 31279,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T13:57:09.356Z"
+    },
+    {
+      "round": "pair02",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair02-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 163,
+        "workflow": 87158,
+        "localReady": 87784,
+        "acceptance": 88171,
+        "push": 89772,
+        "verified": 90638
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T13:57:21.346Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 13001,
+          "tokens": 10749,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 13211,
+          "tokens": 17841,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 33697,
+          "tokens": 19687,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 26068,
+          "tokens": 19382,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 0,
+      "incidents": 0,
+      "recovered": 0,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "49ad29482c6b061e464fd16316ff0b8428505b1a",
+      "tests": 5,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/4",
+      "remoteRef": "refs/merge-requests/4/head",
+      "success": true,
+      "elapsedMs": 90638,
+      "usage": {
+        "tokens": 67659,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T13:58:51.984Z",
+      "decisions": []
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "round": "pair03",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair03-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 204,
+        "agent1": 44585,
+        "workflow": 44763,
+        "localReady": 44763,
+        "acceptance": 45162,
+        "push": 46865,
+        "verified": 47613
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T14:51:05.902Z",
+      "sessions": 1,
+      "head": "11f79baff00dee14bb9059f12d78db4316c11843",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/5",
+      "remoteRef": "refs/merge-requests/5/head",
+      "success": true,
+      "elapsedMs": 47613,
+      "usage": {
+        "tokens": 21159,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T14:51:53.529Z"
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "round": "pair03",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair03-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 246,
+        "workflow": 114213,
+        "localReady": 114824,
+        "acceptance": 115205,
+        "push": 116861,
+        "verified": 117603
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T14:52:03.756Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 17797,
+          "tokens": 11207,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 22807,
+          "tokens": 29941,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 33906,
+          "tokens": 20315,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 38463,
+          "tokens": 22824,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 0,
+      "incidents": 0,
+      "recovered": 0,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "9fcf753e932d7839863ed57805e12cdd0c5300ae",
+      "tests": 4,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/6",
+      "remoteRef": "refs/merge-requests/6/head",
+      "success": true,
+      "elapsedMs": 117603,
+      "usage": {
+        "tokens": 84287,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T14:54:01.371Z",
+      "decisions": []
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "round": "pair04",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair04-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 204,
+        "workflow": 139617,
+        "localReady": 140229,
+        "resumed": 5439535,
+        "acceptance": 5440207,
+        "push": 5441892,
+        "verified": 5442688
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T14:54:21.385Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 18971,
+          "tokens": 11754,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 21745,
+          "tokens": 21610,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 23635,
+          "tokens": 29026,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 35932,
+          "tokens": 22548,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 37745,
+          "tokens": 23420,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 1,
+      "incidents": 1,
+      "recovered": 1,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "438808f9f640da0b2f929c49601877aa010c0f42",
+      "interrupted": true,
+      "resumedAt": "2026-12-22T16:25:00.920Z",
+      "tests": 9,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/7",
+      "remoteRef": "refs/merge-requests/7/head",
+      "success": true,
+      "elapsedMs": 5442688,
+      "usage": {
+        "tokens": 108358,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:25:04.087Z",
+      "decisions": [
+        {
+          "kind": "defect",
+          "action": "repair",
+          "status": "verified",
+          "tokens": 0,
+          "unknownUsage": 0
+        }
+      ]
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v2",
+      "round": "pair04",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair04-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 209,
+        "agent1": 48575,
+        "stopped": 48576
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:25:26.574Z",
+      "sessions": 1,
+      "success": false,
+      "error": "SyntaxError: Unexpected token '`', \"```json\n{\n\"... is not valid JSON",
+      "elapsedMs": 48576,
+      "usage": {
+        "tokens": 16524,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:26:15.150Z"
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v3",
+      "round": "pair05",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair05-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 201,
+        "workflow": 118328,
+        "localReady": 118948,
+        "acceptance": 119290,
+        "push": 120989,
+        "verified": 121794
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:26:43.643Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 23298,
+          "tokens": 12132,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 24603,
+          "tokens": 30013,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 41689,
+          "tokens": 21359,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 27502,
+          "tokens": 21994,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 0,
+      "incidents": 0,
+      "recovered": 0,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "e30d632f1c78419d859327853527973fb38ca4c5",
+      "tests": 7,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/8",
+      "remoteRef": "refs/merge-requests/8/head",
+      "success": true,
+      "elapsedMs": 121794,
+      "usage": {
+        "tokens": 85498,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:28:45.452Z",
+      "decisions": []
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v3",
+      "round": "pair05",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair05-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 213,
+        "agent1": 20523,
+        "stopped": 20523
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:28:56.706Z",
+      "sessions": 1,
+      "success": false,
+      "error": "SyntaxError: Expected ',' or '}' after property value in JSON at position 925 (line 1 column 926)",
+      "elapsedMs": 20523,
+      "usage": {
+        "tokens": 16137,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:29:17.230Z"
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v4",
+      "round": "pair06",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair06-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 197,
+        "agent1": 29007,
+        "workflow": 29196,
+        "localReady": 29196,
+        "acceptance": 29534,
+        "push": 31112,
+        "verified": 31939
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:30:21.442Z",
+      "sessions": 1,
+      "report": "json",
+      "head": "b01a410a59c2f2d072b2221cbe05909460c0af58",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/9",
+      "remoteRef": "refs/merge-requests/9/head",
+      "success": true,
+      "elapsedMs": 31939,
+      "usage": {
+        "tokens": 23568,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:30:53.396Z"
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v4",
+      "round": "pair06",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair06-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 120,
+        "workflow": 143378,
+        "localReady": 144087,
+        "acceptance": 144427,
+        "push": 146056,
+        "verified": 146806
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:30:58.910Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 12698,
+          "tokens": 10485,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 20490,
+          "tokens": 27209,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 29548,
+          "tokens": 35876,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 21164,
+          "tokens": 17637,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 57997,
+          "tokens": 31407,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 1,
+      "incidents": 1,
+      "recovered": 1,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "a131f9b43fcb3759b3bc2c36b7ea39d0ef019eab",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/10",
+      "remoteRef": "refs/merge-requests/10/head",
+      "success": true,
+      "elapsedMs": 146806,
+      "usage": {
+        "tokens": 122614,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:33:25.736Z",
+      "decisions": [
+        {
+          "kind": "defect",
+          "action": "repair",
+          "status": "verified",
+          "tokens": 0,
+          "unknownUsage": 0
+        }
+      ]
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v4",
+      "round": "pair07",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair07-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 185,
+        "workflow": 116151,
+        "stopped": 116470
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:33:33.398Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 21213,
+          "tokens": 8867,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 21173,
+          "tokens": 44611,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 10437,
+          "tokens": 27631,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 1,
+          "receiptMs": 46880,
+          "tokens": 21154,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "incomplete",
+      "verdicts": [
+        "passed",
+        null,
+        null
+      ],
+      "repairs": 1,
+      "incidents": 2,
+      "recovered": 0,
+      "success": false,
+      "error": "Assertion failed at 237",
+      "elapsedMs": 116470,
+      "usage": {
+        "tokens": 104481,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:35:29.868Z",
+      "unpublishedHead": "4622516d780af6cc9f5324cd372c1a5daabdc0f0",
+      "decisions": [
+        {
+          "kind": "defect",
+          "action": "repair",
+          "status": "failed",
+          "tokens": 0,
+          "unknownUsage": 0
+        },
+        {
+          "kind": "unknown",
+          "action": "inspect",
+          "status": "handoff",
+          "probe": "consistent",
+          "tokens": 2218,
+          "unknownUsage": 0
+        }
+      ]
+    },
+    {
+      "sourceDigest": "c5b9dc24fb0e0ef8a308853b70dcb79c438c8c079bce679a5db709e522d4ae30",
+      "runner": "bounded-v4",
+      "round": "pair07",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair07-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 158,
+        "agent1": 67943,
+        "workflow": 68130,
+        "localReady": 68130,
+        "acceptance": 68471,
+        "push": 70021,
+        "verified": 70796
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:35:36.146Z",
+      "sessions": 1,
+      "report": "json",
+      "head": "89931162163ef64c54526cc90d85dafda60e87b3",
+      "tests": 6,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/11",
+      "remoteRef": "refs/merge-requests/11/head",
+      "success": true,
+      "elapsedMs": 70796,
+      "usage": {
+        "tokens": 66202,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:36:46.957Z"
+    },
+    {
+      "sourceDigest": "66945f6845dc97ac8d86f6620fcb4c760c1f261e01df71ffaef9faba004358de",
+      "runner": "bounded-v5",
+      "round": "pair08",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair08-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 144,
+        "workflow": 104263,
+        "localReady": 104879,
+        "acceptance": 105201,
+        "push": 106782,
+        "verified": 107517
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:41:45.222Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 14180,
+          "tokens": 10319,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 32784,
+          "tokens": 54595,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 21413,
+          "tokens": 19043,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 34746,
+          "tokens": 22182,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 0,
+      "incidents": 0,
+      "recovered": 0,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "2958fed73ef92efc2b5f3dfbe42ad7950786910a",
+      "tests": 7,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/12",
+      "remoteRef": "refs/merge-requests/12/head",
+      "success": true,
+      "elapsedMs": 107517,
+      "usage": {
+        "tokens": 106139,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:43:32.753Z",
+      "decisions": []
+    },
+    {
+      "sourceDigest": "66945f6845dc97ac8d86f6620fcb4c760c1f261e01df71ffaef9faba004358de",
+      "runner": "bounded-v5",
+      "round": "pair08",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair08-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 186,
+        "agent1": 23721,
+        "agent2": 74212,
+        "workflow": 74387,
+        "localReady": 74387,
+        "acceptance": 74748,
+        "push": 76513,
+        "verified": 77270
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:43:37.990Z",
+      "sessions": 2,
+      "report": "json",
+      "head": "062c1a043d16ea64e18796c8ad3a8964f71f6850",
+      "tests": 7,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/13",
+      "remoteRef": "refs/merge-requests/13/head",
+      "success": true,
+      "elapsedMs": 77270,
+      "usage": {
+        "tokens": 86385,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:44:55.280Z"
+    },
+    {
+      "sourceDigest": "66945f6845dc97ac8d86f6620fcb4c760c1f261e01df71ffaef9faba004358de",
+      "runner": "bounded-v5",
+      "round": "pair09",
+      "arm": "solo",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair09-solo",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 135,
+        "agent1": 22329,
+        "agent2": 104857,
+        "workflow": 105067,
+        "localReady": 105067,
+        "acceptance": 105450,
+        "push": 107176,
+        "verified": 107993
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:45:00.538Z",
+      "sessions": 2,
+      "report": "json",
+      "head": "6cdbbda411a73131c816fc1fa8ad6846610ce836",
+      "tests": 8,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/14",
+      "remoteRef": "refs/merge-requests/14/head",
+      "success": true,
+      "elapsedMs": 107993,
+      "usage": {
+        "tokens": 63969,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:46:48.545Z"
+    },
+    {
+      "sourceDigest": "66945f6845dc97ac8d86f6620fcb4c760c1f261e01df71ffaef9faba004358de",
+      "runner": "bounded-v5",
+      "round": "pair09",
+      "arm": "ronde",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "base": "934ebec100a64f36185aa232e185e688a1cd15d4",
+      "branch": "experiment/pair09-ronde",
+      "issue": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/issues/1",
+      "issueDigest": "3cf5ba8bbb9bc2378574a389292f21a6ea72a4a495712a5d163da0657cdda682",
+      "checkpoints": {
+        "issue": 216,
+        "workflow": 89937,
+        "localReady": 90546,
+        "acceptance": 90900,
+        "push": 92660,
+        "verified": 93476
+      },
+      "node": "v24.17.0",
+      "opencode": "opencode v2.6.5",
+      "startedAt": "2026-12-22T16:46:54.615Z",
+      "stages": [
+        {
+          "stage": "assess",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 17256,
+          "tokens": 11508,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "implement",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 24262,
+          "tokens": 31877,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "review",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 18013,
+          "tokens": 18515,
+          "unknownUsage": 0
+        },
+        {
+          "stage": "verify",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "repair": 0,
+          "receiptMs": 29145,
+          "tokens": 21879,
+          "unknownUsage": 0
+        }
+      ],
+      "taskStatus": "ready",
+      "verdicts": [
+        "passed",
+        "passed",
+        "passed"
+      ],
+      "repairs": 0,
+      "incidents": 0,
+      "recovered": 0,
+      "audit": {
+        "ok": true,
+        "records": 3,
+        "files": 19
+      },
+      "head": "e48398e418e23808c732657f12ca08b77f4ec484",
+      "tests": 7,
+      "oracleCases": 2053,
+      "regression": "red-green",
+      "mr": "https://git.sinkcode.cn/aigc/ronde-ablation-20261222-c1/-/merge_requests/15",
+      "remoteRef": "refs/merge-requests/15/head",
+      "success": true,
+      "elapsedMs": 93476,
+      "usage": {
+        "tokens": 83779,
+        "unknownUsage": 0
+      },
+      "finishedAt": "2026-12-22T16:48:28.105Z",
+      "decisions": []
+    }
+  ]
+}

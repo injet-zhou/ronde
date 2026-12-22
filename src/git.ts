@@ -468,7 +468,12 @@ export const diff = (t: Task, ...args: string[]) =>
     t.base + "..." + t.head,
     "--",
   );
-export const push = Effect.fn("git.push")(function* (p: Project, t: Task, previous?: string) {
+export const push = Effect.fn("git.push")(function* (
+  p: Project,
+  t: Task,
+  previous?: string,
+  stopped?: () => boolean,
+) {
   const destination = yield* validateRemote(p, t);
   yield* clean(t, t.head);
   const changes = yield* runProcess(
@@ -489,6 +494,7 @@ export const push = Effect.fn("git.push")(function* (p: Project, t: Task, previo
     return yield* problem(`任务提交无法从原 ${pullLabel(p)} 快进，未覆盖远端分支 ` + t.branch);
   const expected = "--force-with-lease=" + ref + ":" + (previous ?? "");
   yield* attempt(p.assertConfig);
+  if (stopped && (yield* attempt(stopped))) return;
   yield* git(
     t.worktree,
     "push",
@@ -497,5 +503,5 @@ export const push = Effect.fn("git.push")(function* (p: Project, t: Task, previo
     expected,
     destination,
     t.head + ":" + ref,
-  );
+  ).pipe(Effect.mapError((e) => (e.retryable ? problem(e.message, "write") : e)));
 });
