@@ -48,7 +48,20 @@ const receiptSchema = Schema.Struct({
   error: Schema.String,
 });
 
-async function verifiedExit(t: Task, dir: string, key: string) {
+// The dispatch key uses portable file names. Only the recorded Codex
+// invocation expands the two output paths into the evidence directory.
+export function codexFiles(command: readonly string[], dir: string, restore = false) {
+  return command.map((arg, i) => {
+    const option = command[i - 1];
+    const file =
+      option === "--output-schema" ? "schema.json" : option === "-o" ? "answer.json" : undefined;
+    if (!file) return arg;
+    const path = join(dir, file);
+    return arg === (restore ? path : file) ? (restore ? file : path) : arg;
+  });
+}
+
+export async function verifiedExit(t: Task, dir: string, key: string) {
   const receipt = join(dir, "exit.json");
   const result = Schema.decodeUnknownSync(receiptSchema)(JSON.parse(readText(receipt)));
   if (result.run !== basename(dir) || result.key !== key) throw new Error("退出记录与任务不匹配");
@@ -180,15 +193,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
     ...job,
     ...meta,
     key,
-    command:
-      schema && driver === "codex"
-        ? job.command.map((arg, i) =>
-            (arg === "schema.json" && job.command[i - 1] === "--output-schema") ||
-            (arg === "answer.json" && job.command[i - 1] === "-o")
-              ? join(path, arg)
-              : arg,
-          )
-        : job.command,
+    command: schema && driver === "codex" ? codexFiles(job.command, path) : job.command,
   });
   const invalid = (dir: string, why: unknown) => {
     abandonPending(t);
@@ -259,9 +264,11 @@ export const execute = Effect.fn("jobs.execute")(function* (
       t,
       "启动 " +
         t.phase +
-        (t.phase === "implement"
-          ? " · MCP " + (job.mcp?.servers.map((s) => s.name).join("、") || "关闭")
-          : "") +
+        (job.kind === "check" && t.phase === "implement"
+          ? " · 环境准备 " + checkName
+          : t.phase === "implement"
+            ? " · MCP " + (job.mcp?.servers.map((s) => s.name).join("、") || "关闭")
+            : "") +
         " · " +
         path,
     );

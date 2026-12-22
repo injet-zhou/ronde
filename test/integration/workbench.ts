@@ -233,6 +233,9 @@ test("a replaced rule patch cannot be viewed as approved or applied", async (t) 
   const { f, pending } = ruleEdit(t);
   const w = await workspace(t, f.repo);
   const task = await w.get("tasks/18");
+  assert.equal(task.stage, 3);
+  assert.match(task.maintenanceContext.reason, /独立审查后/);
+  assert.equal(task.proposal.afterReview, true);
   assert.match(task.proposal.patch, /-Read README/);
   assert.equal(task.canConfigureAgent, false);
   assert.equal(

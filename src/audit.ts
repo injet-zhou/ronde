@@ -92,6 +92,8 @@ async function inspect(p: Project, number: number, t: Task) {
       )
         throw Error();
       result.dispatches++;
+      if (run.gapEvidence && run.dir !== t.review?.dir)
+        await examine(run.stage, { dir: run.dir, evidence: run.gapEvidence, archivedGap: true });
     } catch {
       result.problems.push({ stage: run.stage, file, reason: "执行配置或来源与派发记录不符" });
     }
@@ -110,8 +112,8 @@ async function inspect(p: Project, number: number, t: Task) {
       return;
     }
     const names = [...artifacts];
-    if (stage === "implement") names.push("schema.json", "mcp.json");
-    if (stage !== "check" && stage !== "implement") names.push(...reportFiles);
+    if ("policy" in source) names.push("schema.json", "mcp.json");
+    else if (stage !== "check") names.push(...reportFiles);
     if (stage === "maintain") names.push("verification.patch");
     // Derive the file list from the stage and receipt. Driver settings may
     // have changed since the task was merged. Never follow paths from a manifest.
@@ -207,6 +209,19 @@ async function inspect(p: Project, number: number, t: Task) {
       return;
     }
     const report = read("report.json");
+    if ("archivedGap" in source) {
+      if (
+        !Array.isArray(report?.gaps) ||
+        !report.gaps.length ||
+        exit?.code !== 0 ||
+        (t.worker?.blocked &&
+          dir === t.worker.dir &&
+          (exit?.workspace !== t.worker.blocked.workspace ||
+            !isDeepStrictEqual(report.gaps, t.worker.blocked.gaps)))
+      )
+        issue("缺口报告与执行记录不符", join(dir, "report.json"));
+      return;
+    }
     if (
       report &&
       Object.entries(report).some(([key, value]) => {

@@ -129,7 +129,7 @@ npm run test:mcp -- --package
 | 缺失记录、证据篡改、Issue 清单和版本修订                                   | `test/evidence.test.ts`                            |
 | 离线复核检查、规则提案、归档记录、任务绑定及文件完整性                     | `test/audit.test.ts`                               |
 | 规则维护、审批、驳回、恢复与越界修改                                       | `test/maintenance.test.ts`                         |
-| 验收失败、矛盾报告、环境缺口与修复预算                                     | `test/verdicts.test.ts`                            |
+| 验收失败、矛盾报告、环境缺口与修复预算                                     | `test/verdicts.test.ts`、`test/continuation.test.ts` |
 | 离线报告、敏感内容、活动队列与统计刷新                                     | `test/report.test.ts`                              |
 | 已合并任务的配对对照、负节省率、用量缺失与零分母                           | `test/metrics.test.ts`                             |
 

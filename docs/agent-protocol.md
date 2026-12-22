@@ -202,7 +202,15 @@ const clients = Object.entries(mcpServers).map(([name, server]) => ({
 
 若用户运行 `ronde revise`，编排器再次调用只读的 `sharpen`。请求中的 `revision.previous` 是上一版完整说明，`revision.reason` 是本次意见。请保留已确认的答复，在相同页面上提供 2 到 4 个标签不同、内容可区分的静态 SVG 样例。至少一个样例需要变化。样例要声明 SVG 命名空间，不引用外部资源。用户选定前仍会暂停。调整意见保存在新版本的 `answers`，由后续会话按 `D` 编号验收。
 
+### 实现阶段的缺口
+
+Worker 的 `gaps` 只列出使本次实现无法完成的阻碍，例如缺失必要输入、必须由用户决定的行为或必要文件无法修改。尚待调度器执行的检查、独立验收的浏览器测量、部署时需配置的条件、范围外事项和无关测试跳过情况，写入 `summary` 并如实标明验证范围。若其中某项实际阻止当前实现，明确说明原因并保留在 `gaps`。任何未运行的检查都不能声称已通过。
+
+需要调整受保护测试时，设置 `needsRuleUpdate: true`，在 `summary` 中列明受影响的规则和原因。Worker 仍须修复自身实现中的缺陷。收到 `previousAttempt` 时，工作目录中保留了与上次执行记录一致的改动。核对已有工作、逐项重新评估缺口和规则更新请求，再返回本次结果。
+
 ### 审查与验收
+
+省略 `verifySkill` 或设为 `null` 时，调度器不派发 `verify`，在本地记录 `status: "skipped"` 和 `reason: "no-skill"`。执行器不能返回 `skipped`。
 
 两种会话都必须返回 `status`、`summary`、`findings`、`gaps`、`risks`。`findings` 仅用于已确认缺陷。每个缺陷与审查中的每个 `probe` 都有 `steps`、`expected`、`actual`。未经证实的风险写入 `risks`。必要检查没有执行的原因写入 `gaps`。
 
@@ -232,7 +240,9 @@ const clients = Object.entries(mcpServers).map(([name, server]) => ({
 }
 ```
 
-`failed` 需要可复现的 `findings` 且 `gaps` 为空，才会将缺陷交回 Worker。验收失败还要逐项覆盖所有请求编号，每项都有可核对的结果，并且至少一项为 `failed`。若总评与分项冲突，编排器保留原始报告，暂停等待核实，不消耗修复轮次。缺少必要条件时返回 `incomplete`，在 `gaps` 中明确如何补齐。若同时报告缺陷与缺口，任务会暂停，保留两部分记录。`passed` 不能包含 `gaps` 或 `findings`。验收漏项、额外 ID、重复 ID、空证据以及审查缺少反例探查都会阻止就绪。
+审查收到的 `executedChecks` 列出了当前提交的仓库检查名、退出码和结果。审查仍须独立执行反例探查。明确返回 `failed` 且有可复现 `findings` 时，缺陷交回 Worker。若同时存在 `gaps`，还须有实际执行的 `probes`。调度器将这些缺口随 `feedback.gaps` 一起传给 Worker，并在修复后的审查中通过 `previousGaps` 提醒复核。`incomplete` 不会触发自动修复。可选实验和范围外限制记入 `risks`。
+
+验收失败须有可复现的 `findings`、空的 `gaps`，并逐项覆盖所有请求编号，每项都有可核对的结果，至少一项为 `failed`。若总评与分项冲突、验收缺少必要证据或同时报告缺陷与缺口，编排器保留原始报告，暂停等待核实，不消耗修复轮次。`passed` 不能包含 `gaps` 或 `findings`。验收漏项、额外 ID、重复 ID、空证据以及审查缺少反例探查都会阻止就绪。
 
 ### 验证规则
 

@@ -128,7 +128,14 @@ test("acceptance failure returns reproducible findings twice on the same PR and 
   f.cli("run");
   assert.equal(f.requests().filter((r) => r.stage === "verify").length, 3);
   f.setup(worker + review + verification);
+  assert.match(f.invoke("retry", "64", "--add-minutes", "3").stderr, /未检测到新的修复提交/);
+  f.git("-C", blocked.worktree, "commit", "--allow-empty", "-qm", "empty");
+  assert.match(f.invoke("retry", "64").stderr, /文件内容未变化/);
   writeFileSync(join(blocked.worktree, "README.md"), "initial\nitem 64.\n");
+  assert.match(f.invoke("retry", "64").stderr, /未提交的修改/);
+  const untouched = JSON.parse(f.cli("show", "64", "--json"));
+  assert.equal(untouched.revision, blocked.revision);
+  assert.equal(untouched.trial, undefined);
   f.git("-C", blocked.worktree, "commit", "-qam", "manual correction");
   f.cli("retry", "64");
   const [ready] = JSON.parse(f.cli("run", "--json"));

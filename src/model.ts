@@ -79,10 +79,12 @@ export type Feedback = {
   summary: string;
   checks?: CheckItem[];
   findings?: readonly Finding[];
+  gaps?: readonly string[];
 };
 export type Finding = { steps: string; expected: string; actual: string };
 export type RuleProposal = Binding &
   Maintenance & {
+    afterReview?: boolean;
     dir: string;
     candidate: string;
     key: string;
@@ -117,6 +119,7 @@ export type AgentRun = {
   key: string;
   jobHash: string;
   agent: AgentSnapshot;
+  gapEvidence?: Manifest;
 };
 
 export interface Task {
@@ -143,7 +146,16 @@ export interface Task {
   preview?: string;
   directionRequest?: { version: number; reason: string; reassess?: boolean };
   spec?: Brief;
-  worker?: { dir: string; summary: string };
+  worker?: {
+    dir: string;
+    summary: string;
+    reviewGaps?: readonly string[];
+    blocked?: {
+      workspace: string;
+      gaps: readonly string[];
+      needsRuleUpdate: boolean;
+    };
+  };
   ruleRequest?: { summary: string; feedback?: Feedback };
   checks?: CheckReport;
   feedback?: Feedback;

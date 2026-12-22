@@ -1,14 +1,24 @@
-import { sealReport } from "./evidence.ts";
+import { mismatch, sealReport } from "./evidence.ts";
 import { needsMaintenance } from "./maintenance.ts";
 import { Effect } from "effect";
-import { ask, sessionAgent } from "./agent.ts";
+import { ask, sessionAgent, stageGuidance } from "./agent.ts";
 import type { Project } from "./config.ts";
 import { fileToolsOnly } from "./harness.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean, diff } from "./git.ts";
-import { binding, current, currentPolicy, failed, reviewed, verificationSkipText, type Task } from "./model.ts";
-import { basename, dirname } from "node:path";
-import { requirements, reviewSchema, verificationSchema } from "./protocol.ts";
+import {
+  binding,
+  current,
+  currentPolicy,
+  failed,
+  reviewed,
+  verificationSkipText,
+  type Task,
+} from "./model.ts";
+import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { readText } from "./files.ts";
+import { requirements, reviewSchema, verificationSchema, type Review } from "./protocol.ts";
 import { skill } from "./skills.ts";
 import { Store } from "./store.ts";
 
@@ -17,10 +27,71 @@ const preview = (patch: string) => ({
   diffTruncated: patch.length > 64000,
 });
 
+const executedChecks = (t: Task) =>
+  current(t, t.checks)
+    ? t.checks?.items.map(({ name, code, status }) => ({ name, code, status }))
+    : [];
+
+// Repairing a reproduced failure cannot approve the change. Every repaired
+// head still needs fresh checks, independent review and complete acceptance.
+function requestRepair(p: Project, t: Task, report: Review) {
+  if (
+    report.status !== "failed" ||
+    !report.findings.length ||
+    (report.gaps.length && !report.probes.length)
+  )
+    return false;
+  const run = t.agentRuns?.at(-1);
+  if (report.gaps.length && run && run.dir === t.review?.dir) run.gapEvidence = t.review.evidence;
+  failed(p, t, {
+    stage: "review",
+    summary: report.summary + "\n" + report.findings.map((f) => f.actual).join("\n"),
+    findings: report.findings,
+    ...(report.gaps.length ? { gaps: report.gaps } : {}),
+  });
+  return true;
+}
+
+// Older controllers downgraded a failed review with gaps to incomplete.
+// Only the sealed original verdict can authorize a repair on retry.
+export const retryReview = Effect.fn("review.retry")(function* (p: Project, t: Task) {
+  const r = t.review;
+  if (
+    t.phase !== "review" ||
+    t.pending ||
+    !r ||
+    r.status !== "incomplete" ||
+    !r.gaps.length ||
+    !r.findings.length ||
+    !r.probes.length ||
+    !current(t, r) ||
+    !currentPolicy(p, t) ||
+    t.repairs >= p.maxRepairs
+  )
+    return false;
+  if (!r.evidence?.["report.json"] || (yield* Effect.promise(() => mismatch(r))))
+    return yield* problem("审查记录已变更，无法恢复修复 " + r.dir);
+  const report = yield* attempt(() => JSON.parse(readText(join(r.dir, "report.json"))));
+  if (
+    !isDeepStrictEqual(report, {
+      status: "failed",
+      summary: r.summary,
+      findings: r.findings,
+      gaps: r.gaps,
+      risks: r.risks,
+      probes: r.probes,
+      features: r.features,
+    })
+  )
+    return false;
+  return requestRepair(p, t, report);
+});
+
 export const review = Effect.fn("review")(function* (p: Project, t: Task) {
   const db = yield* Store;
   const patch = yield* diff(t);
   const agent = yield* sessionAgent(p, t, "review");
+  const guided = stageGuidance(t);
   const { result, dir, driver } = yield* ask(
     p,
     t,
@@ -29,8 +100,11 @@ export const review = Effect.fn("review")(function* (p: Project, t: Task) {
     "Apply interrogate independently to the entire diff. Read only. Summarize intent from the issue and spec. " +
       "Run the adversarial checks yourself in this session without arena, subagents or extra worktrees. " +
       "Include at least one executed counterexample in probes with steps, expected and actual. " +
-      "Record reproduced defects in findings, unconfirmed risks in risks and missing evidence in gaps. " +
-      "Return incomplete if necessary checks cannot run. Inspect featureMap if specified and report affected " +
+      (guided
+        ? "Return failed for reproduced defects, with steps, expected and actual in findings. Record only missing evidence required for this review in gaps. If blocked without a confirmed defect, return incomplete. " +
+          "Use risks for optional experiments, deployment limitations and out-of-scope concerns. executedChecks lists scheduler results for this head. Do not repeat the entire suite. Revisit any previousGaps relevant to the diff. "
+        : "Record reproduced defects in findings, unconfirmed risks in risks and missing evidence in gaps. Return incomplete if necessary checks cannot run. ") +
+      "Inspect featureMap if specified and report affected " +
       "entries in features. " +
       (fileToolsOnly(agent)
         ? "If diffTruncated is true and you cannot inspect all changes, return incomplete and explain the gap."
@@ -39,32 +113,29 @@ export const review = Effect.fn("review")(function* (p: Project, t: Task) {
       skill: yield* skill(t, "interrogate"),
       spec: t.spec,
       featureMap: p.featureMap,
+      ...(guided ? { executedChecks: executedChecks(t), previousGaps: t.worker?.reviewGaps } : {}),
       ...preview(patch),
     },
   );
   yield* clean(t, t.head);
   t.review = { ...binding(t), ...result, dir, evidence: yield* sealReport(dir, driver) };
-  if (result.status === "failed" && result.findings.length && !result.gaps.length) {
-    failed(p, t, {
-      stage: "review",
-      summary: result.summary + "\n" + result.findings.map((f) => f.actual).join("\n"),
-      findings: result.findings,
-    });
-  } else if (
-    result.status !== "passed" ||
-    result.gaps.length ||
-    result.findings.length ||
-    !result.probes.length
-  ) {
-    t.review = { ...t.review, status: "incomplete" };
-    return yield* problem(
-      result.gaps.join("\n") ||
-        (result.findings.length
-          ? "审查状态与缺陷清单矛盾，请核对 " + dir
-          : "审查缺少可复现步骤、预期与实际结果"),
-    );
-  } else {
-    t.phase = (yield* needsMaintenance(p, t)) ? "maintain" : "verify";
+  if (!requestRepair(p, t, result)) {
+    if (
+      result.status !== "passed" ||
+      result.gaps.length ||
+      result.findings.length ||
+      !result.probes.length
+    ) {
+      t.review = { ...t.review, status: "incomplete" };
+      return yield* problem(
+        result.gaps.join("\n") ||
+          (result.findings.length
+            ? "审查状态与缺陷清单矛盾，请核对 " + dir
+            : "审查缺少可复现步骤、预期与实际结果"),
+      );
+    } else {
+      t.phase = (yield* needsMaintenance(p, t)) ? "maintain" : "verify";
+    }
   }
   yield* attempt(() => db.save(t, "审查 " + result.status + " · " + dir));
 });
@@ -109,21 +180,19 @@ export const verify = Effect.fn("verify")(function* (p: Project, t: Task) {
       "When an explicit revision or user decision supersedes an original requirement, document that change as evidence for the original ID. " +
       "For every requirement return its id, status, actual method, observation and concrete evidence such as command output. " +
       "List any confirmed defects with steps, expected and actual. A failed verdict needs at least one failed item and a reproducible finding. Return each required ID exactly once, even for failed runs. If the environment, evidence or skill is missing, return incomplete and describe gaps." +
+      (filesOnly ? " Use the supplied base-to-head diff and read files independently." : "") +
       (filesOnly
-        ? " Use the supplied base-to-head diff and read files independently. executedChecks lists checks previously run by Ronde against this exact commit. It cannot replace the required item-by-item evidence."
+        ? " executedChecks lists checks previously run by Ronde against this exact commit. It cannot replace the required item-by-item evidence."
+        : "") +
+      (stageGuidance(t)
+        ? " Use gaps only for missing evidence needed by the required items. Put non-blocking deployment limitations, unrelated skips and explicitly excluded scope in risks."
         : ""),
     {
       spec: t.spec,
       skill: yield* skill(t, name, p.verifySkill),
       requirements: required,
-      ...(filesOnly
-        ? {
-            ...preview(yield* diff(t)),
-            executedChecks: current(t, t.checks)
-              ? t.checks?.items.map(({ name, code, status }) => ({ name, code, status }))
-              : [],
-          }
-        : {}),
+      ...(filesOnly ? preview(yield* diff(t)) : {}),
+      ...(filesOnly ? { executedChecks: executedChecks(t) } : {}),
     },
   );
   yield* clean(t, t.head);

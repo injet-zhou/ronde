@@ -326,12 +326,60 @@ function runTime(t) {
     <div class="spread"><small>${stamp(run.dispatchedAt, "second")} 派发</small>${logs("pending", "查看实时输出")}</div>
     </div>`;
 }
+
+function handoff(t) {
+  const info = t.handoff;
+  if (!info) return "";
+  const findingRows = (t.feedback?.findings ?? [])
+    .map((f, i) =>
+      more(
+        "待修复 " + (i + 1) + " · " + f.actual.slice(0, 100),
+        meta([
+          ["定位与复现", h(f.steps)],
+          ["预期", h(f.expected)],
+          ["实际", h(f.actual)],
+        ]),
+        i === 0,
+      ),
+    )
+    .join("");
+  return sub(
+    "人工接手",
+    meta([
+      ["任务目录", codeValue(t.worktree)],
+      ["工作分支", codeValue(t.branch)],
+      ["记录提交", codeValue(t.head, true)],
+      [t.feedback?.stage === "verify" ? "验收报告" : "审查报告", codeValue(info.report)],
+    ]) +
+      para(info.next) +
+      findingRows,
+  );
+}
 function statusPanel(t) {
+  const request = activeJob(t.id);
+  if (request && !t.running)
+    return (
+      alert(
+        request.stopping
+          ? "正在停止派发"
+          : request.action === "sync"
+            ? "正在同步任务"
+            : "已提交，正在同步或等待执行槽位。",
+        "running",
+        "clock",
+      ) + action("job-details", "查看执行记录", "history")
+    );
   if (t.running || t.recovery) {
     const run = t.pending;
-    return `${title(t.running ? t.phase + "进行中" : "等待恢复")}
+    const step = run && activeStep(t);
+    const terminate = step
+      ? step.terminating
+        ? action("terminate", "正在终止…", "running", "secondary", "disabled")
+        : action("terminate", "强制终止当前步骤", "stop", "secondary error-color")
+      : "";
+    return `${title(t.running ? t.phase + "进行中" : "等待恢复", terminate)}
       ${t.recovery ? alert(t.message) : ""}
-      ${t.running && run?.dispatchedAt ? runTime(run) : ""}
+      ${t.running && run?.dispatchedAt ? runTime(t) : ""}
       ${
         run
           ? meta([
@@ -357,6 +405,7 @@ function statusPanel(t) {
     case "manual":
       return (
         alert(t.message, "error", "alert") +
+        handoff(t) +
         (t.proposal ? ruleInfo(t.proposal) : "") +
         `<div class="button-row">${action("retry", "修复后重试", "reset", "primary")}</div>`
       );
@@ -369,8 +418,21 @@ function statusPanel(t) {
       );
     case "queued":
       return (
+        (t.preflight?.some((r) => !r.ok)
+          ? alert(
+              "执行器预检未通过 · " +
+                t.preflight
+                  .filter((r) => !r.ok)
+                  .map((r) => app.project.stages[r.stage])
+                  .join("、") +
+                "。请查看「执行配置与来源」。",
+            )
+          : "") +
         alert(t.message || "任务已排队，下一阶段为“" + t.phase + "”。", "running", "clock") +
-        `<div class="button-row">${job("run", "执行一轮")}${!t.version ? job("plan", "仅做规划") : ""}</div>`
+        (t.step === "implement" && t.worker?.blocked
+          ? alert("上次实现的改动已保留。启动时会再次核对文件，再由执行器继续处理。")
+          : "") +
+        `<div class="button-row">${job("run", "执行此任务")}${["assess", "reframe", "sharpen"].includes(t.step) ? job("plan", "仅做规划") : ""}</div>`
       );
     default:
       return "";
@@ -391,15 +453,18 @@ function findings(rows) {
     )
     .join("");
 }
-function observations(r) {
+function observations(r, shownInHandoff = false) {
   return (
-    sub("发现的问题", findings(r.findings)) +
+    (shownInHandoff ? "" : sub("发现的问题", findings(r.findings))) +
     sub("未覆盖", bullets(r.gaps)) +
     sub("风险", bullets(r.risks))
   );
 }
 function feedback(f) {
-  return f ? sub("修复反馈", para(f.summary) + findings(f.findings) + checks(f.checks, false)) : "";
+  return f
+    ? sub("修复反馈", para(f.summary) + findings(f.findings) + checks(f.checks, false)) +
+        (f.gaps?.length ? sub("下次审查需复核", bullets(f.gaps)) : "")
+    : "";
 }
 function checks(items, current = true) {
   if (!items?.length) return "";
@@ -542,6 +607,9 @@ function summaryFor(t, index) {
     case 1:
       return (
         (t.worker ? sub("实现摘要", para(t.worker.summary), logs("worker")) : "") +
+        (t.worker?.blocked && t.status === "queued"
+          ? sub("上次实现报告的缺口", bullets(t.worker.blocked.gaps))
+          : "") +
         sub(
           "提交与工作目录",
           meta([
@@ -555,6 +623,9 @@ function summaryFor(t, index) {
       );
     case 2:
       return (
+        (t.maintenance?.afterReview === false
+          ? sub("验证规则变更", ruleInfo(t.maintenance), logs("maintain"))
+          : "") +
         (t.checks
           ? sub("本地检查", checks(t.checks.items), verdict(t.checks.status))
           : sub("已配置的检查", bullets(app.project.checks))) +
@@ -581,11 +652,12 @@ function summaryFor(t, index) {
     case 3: {
       const r = t.review;
       return (
-        (t.maintenance ? sub("验证规则变更", ruleInfo(t.maintenance), logs("maintain")) : "") +
-        (t.ruleRequest ? sub("规则维护请求", para(t.ruleRequest)) : "") +
+        (t.maintenance && t.maintenance.afterReview !== false
+          ? sub("验证规则变更", ruleInfo(t.maintenance), logs("maintain"))
+          : "") +
         (r
           ? sub("审查结论", para(r.summary), verdict(r.status)) +
-            observations(r) +
+            observations(r, t.handoff?.needsCommit && t.feedback?.stage === "review") +
             sub("测试路径", findings(r.probes)) +
             sub("关联功能", bullets(r.features)) +
             logs("review", "查看审查日志")
@@ -623,8 +695,17 @@ function stage(t) {
   </div>`;
   return (
     (current && t.status === "decision" && !t.running ? "" : heading) +
+    (current && t.maintenanceContext
+      ? sub(
+          "维护验证规则",
+          para(t.maintenanceContext.reason + "。" + t.maintenanceContext.next + "。") +
+            para(t.ruleRequest),
+        )
+      : "") +
     (current ? statusPanel(t) : "") +
-    (!current && state === "later" && t.status !== "done" ? para(stageHelp[i]) : "") +
+    (!current && state === "later" && t.status !== "done"
+      ? para(i === 4 && !app.project.verify ? "未配置验收 Skill，将跳过独立验收。" : stageHelp[i])
+      : "") +
     (i === 1 || (i === 0 && current && app.project.mcp.length) ? workerMcp(t) : "") +
     summaryFor(t, i) +
     (current && ["waiting", "paused"].includes(t.status) ? "" : dependencies(t)) +

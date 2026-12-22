@@ -84,7 +84,10 @@ export function ask<A>(
             (servers.length
               ? "Only file tools and the listed MCP tools are available. "
               : "Only file tools are available. ") +
-            "Use file-based checks where sufficient. Never claim to have run a shell command. Report missing evidence as gaps. " +
+            "Use file-based checks where sufficient. Never claim to have run a shell command. " +
+            (stage === "implement" && stageGuidance(t)
+              ? "Leave command execution and browser evidence to the scheduler and acceptance stage. "
+              : "Report missing evidence as gaps. ") +
             "Reply with one JSON object matching outputSchema directly. No Markdown fences, wrapper, schema or other text."
           : ""),
       issue: t.issue,
@@ -146,7 +149,7 @@ export function ask<A>(
         problem("Agent " + stage + " 返回格式异常 · " + file + "\n" + e.message.slice(0, 1000)),
       ),
     );
-    return { result, dir, driver: agent.driver };
+    return { result, dir, driver: agent.driver, workspace: exit.workspace };
   });
 }
 

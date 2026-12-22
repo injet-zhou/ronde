@@ -14,6 +14,7 @@ import {
   binding,
   current,
   currentPolicy,
+  reviewed,
   invalidate,
   type RuleProposal,
   type Task,
@@ -321,6 +322,7 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
   yield* attempt(() => writeFileSync(patch, content, { mode: 0o600 }));
   const proposal: RuleProposal = {
     ...binding(t),
+    afterReview: reviewed(t),
     ...result,
     candidate,
     dir: evidence,
@@ -364,6 +366,9 @@ export const maintain = Effect.fn("maintain")(function* (p: Project, t: Task) {
   }
   const invalid = yield* Effect.promise(() => mismatch(proposal));
   if (invalid) return yield* problem("规则核对记录已变更，无法应用 " + invalid);
+  // Older proposals lack placement metadata. Resolve it while the original
+  // review is still attached, before a rule update invalidates that review.
+  proposal.afterReview ??= reviewed(t);
   const dir = t.ruleTree!;
   if (proposal.candidate !== t.head) {
     const checkedHead = yield* clean(t);
@@ -380,7 +385,7 @@ export const maintain = Effect.fn("maintain")(function* (p: Project, t: Task) {
   delete t.ruleRequest;
   delete t.proposal;
   delete t.ruleTree;
-  t.phase = current(t, t.review) ? "verify" : "check";
+  t.phase = reviewed(t) ? "verify" : "check";
   yield* attempt(() => db.save(t, "完成验证规则维护"));
   yield* removeCandidate(p, dir, proposal.candidate);
 });

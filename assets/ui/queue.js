@@ -181,7 +181,6 @@ export function phaseLabel(t, i) {
   return "未开始";
 }
 export function phaseName(t, i) {
-  if (i === 3 && t.step === "maintain" && i === t.stage) return "维护规则";
   if (i === 2 && t.step === "publish" && i === t.stage) return "发布草稿";
   if (i === 5 && t.status === "pending") return "远端 CI";
   return stageNames[i];

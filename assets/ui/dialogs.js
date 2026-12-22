@@ -1036,6 +1036,15 @@ function decisionForm(t, action, question) {
     form(
       "重试当前阶段",
       note(t.message || "请核对本地执行记录。", "attention") +
+        (t.handoff
+          ? note(t.handoff.next)
+          : t.step === "implement" && t.worker
+            ? note(
+                "如上次实现留下改动，工作台会核对执行记录和文件内容。只有核对一致的改动才能继续使用。",
+              )
+            : t.step === "review" && t.review?.findings?.length && t.review?.gaps?.length
+              ? note("若原始审查明确判定失败且有反例记录，重试会将已复现的缺陷交给实现阶段修复。")
+              : "") +
         `<label class="check-line"><input type="checkbox" required>我已核对原因，并完成必要的补充或修复。</label>`,
       { ...opt, values: () => base, submit: "重新排队", success: "已重新排队" },
     );

@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { readSync } from "node:fs";
 import { coverageReader, evidenceFolder, withLog } from "./live-coverage.ts";
 import type { Project } from "./config.ts";
-import { verificationSkipText, type TaskView, type RuleProposal, type CheckItem } from "./model.ts";
+import {
+  manualDefect,
+  reviewed,
+  verificationSkipText,
+  type TaskView,
+  type RuleProposal,
+  type CheckItem,
+} from "./model.ts";
 import { ciPassed, ciUrl } from "./ci.ts";
 import { metrics } from "./metrics.ts";
 import { requirements, type Brief } from "./protocol.ts";
@@ -64,7 +71,7 @@ function present(t: TaskView) {
         check: 2,
         publish: 2,
         review: 3,
-        maintain: 3,
+        maintain: reviewed(t) ? 3 : 2,
         verify: 4,
         gate: 5,
       }[phase];
@@ -237,6 +244,7 @@ export function readVersion(p: Project, id: number, version: number) {
 
 function rule(r: RuleProposal) {
   return {
+    afterReview: r.afterReview,
     summary: r.summary,
     changes: r.changes,
     reasons: r.approvalReasons,
@@ -246,6 +254,45 @@ function rule(r: RuleProposal) {
     head: r.head,
     base: r.base,
     version: r.version,
+  };
+}
+
+function maintenanceContext(p: Project, t: TaskView) {
+  if (t.phase !== "maintain") return;
+  const after = reviewed(t);
+  const changed = t.proposal && t.proposal.candidate !== t.head;
+  const reason = t.ruleFeedback
+    ? "按驳回意见重新维护规则"
+    : t.ruleRequest
+      ? "实现阶段请求更新验证规则"
+      : after
+        ? "独立审查后核对功能与验证规则"
+        : "检查前核对本次变更涉及的验证规则";
+  const destination = p.verifySkill ? "独立验收" : "合并核对（未配置验收 Skill）";
+  const next =
+    !after || changed
+      ? "维护完成后运行仓库检查"
+      : t.proposal
+        ? "规则未改变提交，接下来" + destination
+        : "若提交变化将重新运行仓库检查，否则进入" + destination;
+  return { reason, next };
+}
+
+function handoff(t: TaskView) {
+  if (t.status !== "manual") return;
+  const stage = t.feedback?.stage;
+  const report = stage === "review" ? t.review : stage === "verify" ? t.verification : undefined;
+  const needsCommit = manualDefect(t);
+  return {
+    needsCommit,
+    report: report?.dir && join(report.dir, "report.json"),
+    next: needsCommit
+      ? "在任务目录修复并提交，保持工作区干净。重试会核对新提交，执行时从仓库检查重新开始。无需手动推送。"
+      : stage === "ci"
+        ? "核对远端 CI，修复或重新运行失败项后再重试。"
+        : stage === "check"
+          ? "查看失败检查及输出，提交代码修复或排除环境故障后重试。"
+          : "核对远端草稿和任务记录，确认可以继续后重试。",
   };
 }
 function check(c: CheckItem) {
@@ -320,6 +367,8 @@ export function readTask(p: Project, id: number) {
     base,
     head,
     confirmed: t.confirmed,
+    handoff: handoff(t),
+    maintenanceContext: maintenanceContext(p, t),
     message: t.recovery ? recoveryHelp[t.recovery] : safe(t.message),
     recordedStatus: t.recordedStatus,
     execution: t.execution,

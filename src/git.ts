@@ -8,6 +8,7 @@ import { attempt, problem } from "./errors.ts";
 import { Store } from "./store.ts";
 import type { Task } from "./model.ts";
 import { verifyIndex } from "./index-files.ts";
+import { checkDraft } from "./worker-draft.ts";
 import { checked, lineOutput, runProcess } from "./process.ts";
 
 export const git = (cwd: string, ...args: string[]) =>
@@ -286,6 +287,19 @@ export const prepare = Effect.fn("git.prepare")(function* (p: Project, t: Task, 
   }
   const root = yield* validateCheckout(p, t.worktree, t.branch);
   if (!t.pending) {
+    // Never merge into a draft. Both the starting commit and the complete
+    // set of uncommitted bytes must still be the ones the Worker left.
+    if (t.phase === "implement" && t.worker?.blocked) {
+      if (
+        t.base !== base ||
+        t.incoming ||
+        !t.checkoutId ||
+        (t.pull && !(yield* ancestor(root, t.pull.head, "HEAD")))
+      )
+        return yield* problem("实现期间分支或基线发生变化，已保留现场 " + t.worktree);
+      yield* verifyDraft(p, t);
+      return t.head!;
+    }
     yield* cleanHead(t, first ? t.initialCheckout : undefined);
     if (t.pull) {
       if (!(yield* ancestor(root, t.pull.head, "HEAD")) || t.incoming) {
@@ -331,6 +345,19 @@ const unchangedCheckout = Effect.fn("git.unchangedCheckout")(function* (t: Task)
     return yield* problem("执行期间工作目录已重建，请重新核对 " + t.worktree);
 });
 
+export const verifyDraft = Effect.fn("git.verifyDraft")(function* (p: Project, t: Task) {
+  yield* unchangedCheckout(t);
+  if (
+    !t.checkoutId ||
+    (yield* git(t.worktree, "rev-parse", "HEAD")) !== t.head ||
+    (yield* git(t.worktree, "branch", "--show-current")) !== t.branch ||
+    (yield* git(t.worktree, "diff", "--cached", "--name-only", "-z"))
+  )
+    return yield* problem("实现工作目录、提交或暂存区已变化，已保留现场 " + t.worktree);
+  yield* verifyIndex(t.worktree);
+  yield* checkDraft(p, t);
+});
+
 export const observedHead = Effect.fn("git.observedHead")(function* (t: Task) {
   if (!existsSync(t.worktree) || (t.checkoutId && t.checkoutId !== (yield* checkoutIdentity(t))))
     return undefined;
@@ -340,6 +367,20 @@ export const observedHead = Effect.fn("git.observedHead")(function* (t: Task) {
 export const clean = Effect.fn("git.clean")(function* (t: Task, expectedHead?: string) {
   yield* unchangedCheckout(t);
   return yield* cleanHead(t, expectedHead);
+});
+
+export const checkCorrection = Effect.fn("git.checkCorrection")(function* (p: Project, t: Task) {
+  yield* validateCheckout(p, t.worktree, t.branch);
+  const head = yield* clean(t);
+  if (!t.head || head === t.head)
+    return yield* problem("未检测到新的修复提交。请在任务工作目录提交修改后重试 · " + t.worktree);
+  if (!(yield* ancestor(t.worktree, t.head, head)))
+    return yield* problem("修复提交未基于原任务提交，请核对分支和历史 · " + t.worktree);
+  const trees = yield* git(t.worktree, "rev-parse", t.head + "^{tree}", head + "^{tree}");
+  const [before, after] = trees.split("\n");
+  if (!after || before === after)
+    return yield* problem("修复提交的文件内容未变化，请核对后重试 · " + t.worktree);
+  return head;
 });
 
 const cleanHead = Effect.fn("git.cleanHead")(function* (t: Task, expectedHead?: string) {

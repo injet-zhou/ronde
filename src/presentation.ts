@@ -358,6 +358,8 @@ export function detail(t: View, health: SyncHealth, p: Project) {
   for (const action of dependencyActions(t))
     lines.push("", action.label + "（可选）", action.command);
   if (t.worker) lines.push("", "实现", t.worker.summary, t.worker.dir);
+  if (t.status === "queued" && t.worker?.blocked)
+    lines.push("继续已核对的工作目录", ...t.worker.blocked.gaps);
   if (t.checks?.items.length) {
     lines.push("", "仓库检查");
     for (const item of t.checks.items)
@@ -409,6 +411,7 @@ export function detail(t: View, health: SyncHealth, p: Project) {
       ),
     );
   if (t.feedback) lines.push("", "待修复", t.feedback.summary);
+  if (t.feedback?.gaps?.length) lines.push("", "下次审查需复核", ...t.feedback.gaps);
   return safe(lines.join("\n"));
 }
 
