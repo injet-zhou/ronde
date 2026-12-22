@@ -49,7 +49,7 @@ const configSchema = S.Struct({
       ),
     }),
   ),
-  verifySkill: S.NullOr(text),
+  verifySkill: S.optionalKey(S.NullOr(text)),
   featureMap: S.NullOr(text),
   verificationPaths: S.Array(text),
   worktreeRoot: S.optionalKey(text),

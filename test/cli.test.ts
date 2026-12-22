@@ -403,7 +403,8 @@ test("doctor lists ambiguous verification candidates on the actual target and ig
   f.git("commit", "-qm", "add skills");
   f.git("push", "-q", "origin", "main");
   const result = f.invoke("doctor", "--json");
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /将跳过独立验收/);
   assert.match(result.stdout, /skills\/verify-product\/SKILL.md/);
   assert.match(result.stdout, /skills\/verify-billing\/SKILL.md/);
   assert.doesNotMatch(result.stdout, /verify-draft/);

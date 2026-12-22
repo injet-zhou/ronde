@@ -4,9 +4,44 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { installPackage, openWorkbench } from "./install.ts";
-import { review, verification, worker } from "../actors.ts";
+import { green, review, verification, worker } from "../actors.ts";
 import { enableVerify, entrypoint, lab } from "../fixture.ts";
 import { offlineGitlab } from "./offline-gitlab.ts";
+
+test("an MR without verifySkill still waits for GitLab CI and reports exactly what was skipped", async (t) => {
+  const f = lab(t, [], { checks: green });
+  const { pipeline, mrs } = await offlineGitlab(t, f);
+  f.setup(worker + review);
+  const run = async () => {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [entrypoint, "run", "--issue", "1", "--json"],
+      { cwd: f.repo, env: f.env, timeout: 30000 },
+    );
+    return JSON.parse(result.stdout)[0];
+  };
+  pipeline.status = "running";
+  const pending = await run();
+  assert.equal(pending.status, "pending", pending.message);
+  assert.equal(pending.verification.status, "skipped");
+  assert.equal(pending.pull.draft, true);
+  pipeline.status = "success";
+  const ready = await run();
+  assert.equal(ready.status, "ready", ready.message);
+  assert.equal(ready.pull.number, pending.pull.number);
+  const mr = mrs.get(ready.pull.number)!;
+  assert.equal(mr.draft, false);
+  assert.match(
+    mr.description,
+    /仓库检查[\s\S]*远端必需检查[\s\S]*lint[\s\S]*独立审查[\s\S]*已跳过独立验收/,
+  );
+  assert.doesNotMatch(mr.description, /验收通过|验收证据/);
+  assert.deepEqual(
+    f.requests().map((r) => r.stage),
+    ["assess", "implement", "review"],
+  );
+  assert.equal(JSON.parse(f.cli("audit", "1", "--json")).ok, true);
+});
 
 // Exercise the real Git transport, HTTP client and controller in separate
 // processes. A real GitLab instance and user credentials are never contacted.
@@ -225,6 +260,8 @@ test("self-managed GitLab from labelled issues through MR checks, withdrawal, me
   assert.ok(info.includes(instance) && info.includes("GitLab"));
   assert.ok(info.includes(sshHost));
   assert.ok(info.includes("pi · " + model) && info.includes("opencode · " + model));
+  assert.ok(info.includes("单步超时") && info.includes("1800 秒"));
+  assert.ok(info.includes("维护规则超时") && info.includes("3600 秒"));
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await repoName.innerText(), "manual");

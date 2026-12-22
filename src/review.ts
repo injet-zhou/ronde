@@ -6,7 +6,7 @@ import type { Project } from "./config.ts";
 import { fileToolsOnly } from "./harness.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean, diff } from "./git.ts";
-import { binding, current, failed, type Task } from "./model.ts";
+import { binding, current, currentPolicy, failed, reviewed, verificationSkipText, type Task } from "./model.ts";
 import { basename, dirname } from "node:path";
 import { requirements, reviewSchema, verificationSchema } from "./protocol.ts";
 import { skill } from "./skills.ts";
@@ -69,12 +69,34 @@ export const review = Effect.fn("review")(function* (p: Project, t: Task) {
   yield* attempt(() => db.save(t, "审查 " + result.status + " · " + dir));
 });
 
+// Also used when retrying a pre-upgrade task stopped before dispatch.
+export function skipUnconfiguredVerification(p: Project, t: Task) {
+  if (
+    p.verifySkill ||
+    t.phase !== "verify" ||
+    t.pending ||
+    t.verification ||
+    !currentPolicy(p, t) ||
+    !current(t, t.checks) ||
+    t.checks?.status !== "passed" ||
+    !reviewed(t)
+  )
+    return false;
+  t.verification = { ...binding(t), status: "skipped", reason: "no-skill" };
+  t.phase = "gate";
+  return true;
+}
+
 export const verify = Effect.fn("verify")(function* (p: Project, t: Task) {
-  if (!p.verifySkill) return yield* problem("缺少仓库验收 Skill，请配置 verifySkill");
+  const db = yield* Store;
+  if (!p.verifySkill) {
+    if (!skipUnconfiguredVerification(p, t))
+      return yield* problem("无法跳过独立验收，请核对本次提交的检查、审查和执行记录");
+    return yield* attempt(() => db.save(t, verificationSkipText));
+  }
   const name = basename(dirname(p.verifySkill));
   if (!name.startsWith("verify-") || basename(p.verifySkill) !== "SKILL.md")
     return yield* problem("请指定仓库 verify-xxx/SKILL.md");
-  const db = yield* Store;
   const required = requirements(t.spec!);
   const agent = yield* sessionAgent(p, t, "verify");
   const filesOnly = fileToolsOnly(agent);

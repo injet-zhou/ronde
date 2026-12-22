@@ -120,7 +120,8 @@ test("repeated human interventions never leave old proof on a new PR revision", 
         put(current, { body: note + current.pull!.body });
       },
       evidence() {
-        appendFileSync(join(current.verification!.dir, "report.json"), " ");
+        assert.equal(current.verification?.status, "passed");
+        appendFileSync(join(current.verification.dir, "report.json"), " ");
         const task = run("sync")[0]!;
         assert.equal(task.status, "incomplete");
         assert.equal(task.phase, "verify");

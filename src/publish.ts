@@ -86,15 +86,21 @@ function evaluateChecks(p: Project, t: Task, outcome: Result.Result<readonly CiI
 export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   const db = yield* Store;
   const forge = yield* Forge;
-  const reports = [t.checks, t.review, t.verification];
+  const reports = [t.checks, t.review];
+  const verification = t.verification;
   if (
     !t.spec ||
     t.spec.questions.length ||
     (t.spec.design?.directions.length && !t.spec.choice) ||
     checkGap(p) ||
+    !verification ||
+    !current(t, verification) ||
+    (p.verifySkill
+      ? verification.status !== "passed"
+      : verification.status !== "skipped" || verification.reason !== "no-skill") ||
     reports.some((report) => report?.status !== "passed" || !current(t, report))
   )
-    return yield* problem("仍有未决事项，或检查、审查、验收未全部通过");
+    return yield* problem("仍有未决事项，或检查、审查、验收记录与当前提交或配置不符");
   yield* clean(t, t.head);
   if (!t.pull || t.pull.head !== t.head || t.pull.base !== p.base || t.pull.state !== "open")
     return yield* problem("远端或检出提交已变化，请重新核对");
@@ -200,5 +206,10 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   delete t.feedback;
   t.status = "ready";
   t.message = "待人工合并";
-  yield* attempt(() => db.save(t, "验收通过，待人工合并"));
+  yield* attempt(() =>
+    db.save(
+      t,
+      verification.status === "skipped" ? "独立验收已跳过，待人工合并" : "验收通过，待人工合并",
+    ),
+  );
 });

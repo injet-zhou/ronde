@@ -1,6 +1,6 @@
 # Ronde · 个人 Agent 编排器
 
-给 Issue 加上 `agent-ready` 标签，Ronde 在本机分配独立的 Git Worktree，调用 Agent 实现改动，执行仓库检查，再启动独立的审查和验收会话。你在本机工作台里处理产品决策和阻塞，在 GitHub 或 GitLab 查看逐项证据并**亲自合并 PR 或 MR**。
+给 Issue 加上 `agent-ready` 标签，Ronde 在本机分配独立的 Git Worktree，调用 Agent 实现改动，执行仓库检查和独立审查。配置了验收 Skill 的仓库还会启动独立验收会话。你在本机工作台里处理产品决策和阻塞，在 GitHub 或 GitLab 查看逐项证据并**亲自合并 PR 或 MR**。
 
 一个本机进程可以管理多个 GitHub.com、GitLab.com 和自部署 GitLab 仓库。各仓库保留自己的配置、任务库与证据。执行器支持 Codex、Pi、OpenCode 和自定义 JSON 命令，Worker 的 MCP 默认关闭，可按任务授权。使用 TypeScript、[Effect](https://github.com/Effect-TS/effect) 4 和 Node 内置 SQLite。无需单独部署数据库或 Web 服务。
 
@@ -133,7 +133,7 @@ node dist/cli.js -C "$DEMO" status
 
 1. 离线安装后可直接使用 `ronde`。源码安装可在构建后执行 `npm link`。也可以将下文的 `ronde` 替换为 `node /绝对路径/ronde/dist/cli.js`。
 2. 进入要处理的可信仓库，配置 Git 提交身份和同仓库远端的推送权限。GitHub 使用已登录的 [GitHub CLI](https://cli.github.com/)，GitLab 使用 API 令牌。另需准备本机已登录的 Agent CLI。
-3. 确认目标分支包含仓库专用的 `verify-xxx/SKILL.md`。参考[演示仓库的验收说明](examples/inbox/skills/verify-inbox/SKILL.md)和[Agent 协议](docs/agent-protocol.md)写明真实用户路径、取证方法和应保留的旧行为。
+3. 如需逐项独立验收，确认目标分支包含仓库专用的 `verify-xxx/SKILL.md`。没有验收 Skill 时可省略下例中的 `--verify`。参考[演示仓库的验收说明](examples/inbox/skills/verify-inbox/SKILL.md)和[Agent 协议](docs/agent-protocol.md)写明真实用户路径、取证方法和应保留的旧行为。
 
 在项目目录运行一次 `init`。下面以 GitHub 为例，GitLab 用户请选用[对应的初始化命令](#选择托管平台)。
 
@@ -245,6 +245,8 @@ ronde audit 43
 }
 ```
 
+省略 `verifySkill` 或将其设为 `null` 时，Ronde 会在独立审查和必要的规则维护完成后跳过独立验收。工作台和合并请求会标明跳过原因。仓库检查和远端必需检查仍须通过。指定了路径但文件缺失或无效时，任务仍会暂停。
+
 请把需要独立维护的测试或验收目录加入 `verificationPaths`，例如 `["tests/acceptance"]`。验收 Skill 所在目录和 Feature Map 已自动纳入。只需补充回归用例时，Worker 可直接请求维护会话处理。若原断言会被删除或放宽，Ronde 会先暂停并展示补丁。
 
 在托管平台给一条小 Issue 加上处理标签，首次接入先核对任务说明。以下示例使用 #42。
@@ -315,7 +317,7 @@ Issue 模板也可将编号放在 `### Dependencies`、`### 依赖` 等 Markdown
 
 ### 逐条验收
 
-Issue 里的 Markdown 任务框会逐项编号。也可以写一行 `验收标准：`，下方紧跟项目符号或编号列表。`## 验收条件` 等标题下的列表也能识别。每一条都需要独立验收会话提供做法、观察和证据。`I1`、`I2` 等对应原文，`R1`、`R2` 等对应最新修订。漏项会保留草稿，补齐后再核对。更多格式见[验收协议](docs/agent-protocol.md)。
+Issue 里的 Markdown 任务框会逐项编号。也可以写一行 `验收标准：`，下方紧跟项目符号或编号列表。`## 验收条件` 等标题下的列表也能识别。启用独立验收后，每一条都需要验收会话提供做法、观察和证据。`I1`、`I2` 等对应原文，`R1`、`R2` 等对应最新修订。漏项会保留草稿，补齐后再核对。更多格式见[验收协议](docs/agent-protocol.md)。
 
 ### 复盘是否省时
 

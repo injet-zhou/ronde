@@ -7,16 +7,26 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentStage } from "./execution.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
-import { artifacts, reportFiles } from "./evidence.ts";
+import { artifacts, reportFiles, type Manifest } from "./evidence.ts";
 import { checksum, readText } from "./files.ts";
-import { current, type Binding, type CheckItem, type RuleProposal, type Task } from "./model.ts";
+import {
+  current,
+  verificationSkipText,
+  type Binding,
+  type CheckItem,
+  type RuleProposal,
+  type Task,
+  type VerificationReport,
+} from "./model.ts";
 import { validCalls } from "./mcp-policy.ts";
 
 type Stage = "check" | AgentStage;
 type RecordSource =
   | CheckItem
+  | { dir: string; evidence: Manifest; archivedGap: true }
   | RuleProposal
-  | NonNullable<Task["review"] | Task["verification"]>
+  | NonNullable<Task["review"]>
+  | VerificationReport
   | NonNullable<Task["mcpRuns"]>[number];
 type Discrepancy = { stage: Stage; file?: string; reason: string };
 type Summary = {
@@ -27,6 +37,7 @@ type Summary = {
   dispatches: number;
   legacyReceipts: number;
   files: number;
+  verificationSkipped?: true;
   mcp?: Array<{
     mode: string;
     driver: string;
@@ -239,7 +250,20 @@ async function inspect(p: Project, number: number, t: Task) {
     ["review", t.review],
     ["verify", t.verification],
   ] as const) {
-    if (record) await examine(stage, record, record);
+    if (record?.status === "skipped") {
+      // An exemption has no execution files. Later policy changes cannot
+      // retroactively require an acceptance run on an archived commit.
+      if (
+        stage !== "verify" ||
+        record.reason !== "no-skill" ||
+        !current(t, record) ||
+        (t.policy === p.policyKey && p.verifySkill) ||
+        "dir" in record ||
+        "evidence" in record
+      )
+        result.problems.push({ stage, reason: "独立验收跳过记录与任务不符" });
+      else result.verificationSkipped = true;
+    } else if (record) await examine(stage, record, record);
     else if (complete) result.problems.push({ stage, reason: "缺少阶段记录" });
   }
   return result;
@@ -309,6 +333,9 @@ export function auditText(r: Effect.Success<ReturnType<typeof auditArchive>>) {
   return [
     "本地证据核对 · " + r.repo + " · " + r.records + " 份记录 · " + r.files + " 个文件",
     "已核对 " + r.tasks.reduce((n, t) => n + t.dispatches, 0) + " 次 Agent 派发配置",
+    ...r.tasks
+      .filter((t) => t.verificationSkipped)
+      .map((t) => "#" + t.number + "  " + verificationSkipText),
     ...r.tasks.flatMap(
       (t) =>
         t.mcp?.map(

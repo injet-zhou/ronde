@@ -200,7 +200,7 @@ const main = Effect.gen(function* () {
                 ? "当前工作目录"
                 : (setup.detectedFrom ?? "本地没有目标分支，请手动配置")),
             "checks  " + (setup.checks.join("、") || "请添加仓库必需检查"),
-            "verifySkill  " + (setup.verifySkill ?? "请指定验收 Skill"),
+            "verifySkill  " + (setup.verifySkill ?? "未配置，将跳过独立验收"),
             "featureMap  " + (setup.featureMap ?? "未设置"),
             "核对上述配置后执行 ronde doctor。",
           ].join("\n"),

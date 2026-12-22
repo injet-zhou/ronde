@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { green, review, verification, worker, visual } from "./actors.ts";
 import { enableVerify, lab, ticket } from "./fixture.ts";
@@ -33,27 +34,99 @@ test("failed command output goes back to the worker and two failed repairs stop 
   assert.equal(f.requests().length, 4);
 });
 
-test("a checked patch is pushed as one draft and review starts independently from the worker", (t) => {
+test("without an acceptance skill a checked and independently reviewed patch records a skip without inventing evidence", (t) => {
   const f = lab(t, [ticket(5)], { checks: green });
   f.setup(worker + review);
   const [task] = JSON.parse(f.cli("run", "--json"));
-  assert.equal(task.phase, "verify", task.message);
-  assert.equal(task.status, "incomplete");
-  assert.match(task.message, /verifySkill/);
+  assert.equal(task.phase, "gate", task.message);
+  assert.equal(task.status, "ready", task.message);
+  assert.deepEqual(task.verification, {
+    status: "skipped",
+    reason: "no-skill",
+    head: task.head,
+    base: task.base,
+    version: task.version,
+  });
   assert.equal(task.repairs, 0);
-  assert.equal(task.pull.draft, true);
+  assert.equal(task.pull.draft, false);
+  assert.match(
+    task.pull.body,
+    /仓库检查[\s\S]*独立审查[\s\S]*Inspect duplicate[\s\S]*已跳过独立验收/,
+  );
+  assert.doesNotMatch(task.pull.body, /验收证据|验收通过/);
+  assert.match(f.cli("show", "5"), /已跳过独立验收/);
+  const report = JSON.parse(f.cli("report", "--json"));
+  assert.match(readFileSync(report.path, "utf8"), /已跳过独立验收/);
+  const audit = JSON.parse(f.cli("audit", "5", "--json"));
+  assert.equal(audit.records, 2);
+  assert.equal(audit.tasks[0].verificationSkipped, true);
+  assert.match(f.cli("audit", "5"), /已跳过独立验收/);
   assert.equal(task.checks.status, "passed");
   assert.equal(task.review.status, "passed");
   assert.deepEqual(task.review.risks, ["Large file not profiled"]);
   assert.equal(task.review.head, task.head);
   assert.equal(f.git("--git-dir", f.remote, "rev-parse", task.branch), task.head);
   const reqs = f.requests();
+  assert.deepEqual(
+    reqs.map((r) => r.stage),
+    ["assess", "implement", "review"],
+  );
   const reviewer = reqs.find((r) => r.stage === "review")!;
   assert.notEqual(reviewer.pid, reqs.find((r) => r.stage === "implement")!.pid);
   assert.equal(reviewer.skill.name, "interrogate");
   assert.equal(reviewer.original.body, "Update item 5");
   assert.match(reviewer.diff, /\+item 5/);
   assert.ok(!JSON.stringify(reviewer).includes("Updated README"));
+  f.cli("sync");
+  assert.equal(JSON.parse(f.cli("show", "5", "--json")).status, "ready");
+  const db = new DatabaseSync(join(f.data, "state.sqlite"));
+  db.exec("UPDATE tasks SET document=json_set(document, '$.verification.version', 99)");
+  db.close();
+  assert.match(f.invoke("audit", "5").stdout, /跳过记录与任务不符/);
+});
+
+test("retry resumes a pre-upgrade no-skill pause at the gate and a new skill policy revokes that skip", (t) => {
+  const f = lab(t, [ticket(22)], { checks: green, verifySkill: undefined });
+  f.setup(worker + review);
+  const [a] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(a.status, "ready", a.message);
+  // Reconstruct the old controller's state after review, before any verify dispatch.
+  const draft = { ...a.pull, draft: true, body: "" };
+  writeFileSync(join(f.forge, "pulls", "22.json"), JSON.stringify(draft));
+  const db = new DatabaseSync(join(f.data, "state.sqlite"));
+  db.prepare("UPDATE tasks SET document=? WHERE number=22").run(
+    JSON.stringify({
+      ...a,
+      status: "incomplete",
+      phase: "verify",
+      message: "缺少仓库验收 Skill，请配置 verifySkill",
+      verification: undefined,
+      ci: undefined,
+      pull: draft,
+      running: undefined,
+    }),
+  );
+  db.close();
+  f.cli("retry", "22", "--revision", String(a.revision));
+  const queued = JSON.parse(f.cli("show", "22", "--json"));
+  assert.equal(queued.phase, "gate");
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.verification.status, "skipped");
+  assert.equal(queued.pull.draft, true);
+  const [ready] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(ready.status, "ready", ready.message);
+  assert.equal(ready.pull.number, draft.number);
+  assert.equal(ready.review.dir, a.review.dir);
+  assert.equal(ready.checks.items[0].dir, a.checks.items[0].dir);
+  assert.equal(f.requests().length, 3);
+  f.configure({ verifySkill: "skills/verify-explicit/SKILL.md" });
+  const [blocked] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(blocked.status, "incomplete", blocked.message);
+  assert.match(blocked.message, /verify-explicit/);
+  assert.equal(blocked.pull.draft, true);
+  assert.equal(blocked.verification, undefined);
+  assert.equal(f.requests().filter((r) => r.stage === "review").length, 2);
+  assert.equal(f.requests().filter((r) => r.stage === "verify").length, 0);
 });
 
 test("readiness requires evidence for original, acceptance and preservation from a fresh verification session", (t) => {

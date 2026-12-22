@@ -68,6 +68,7 @@ test("packaged CLI installs with an empty cache and completes the demo outside t
   assert.equal(chosen.spec?.choice?.index, 2);
   assert.equal(chosen.version, 2);
   assert.equal(chosen.trial?.humanMinutes, 0.75);
+  assert.equal(chosen.verification?.status, "passed");
   assert.ok(chosen.verification?.items.some((i) => i.id === "V1" && i.status === "passed"));
   const html = readFileSync(demo.report.path, "utf8");
   assert.match(html, /松绿/);

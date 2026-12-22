@@ -2,14 +2,14 @@ import { existsSync } from "node:fs";
 import { mismatch } from "./evidence.ts";
 import { maintain, needsMaintenance, removeCandidate } from "./maintenance.ts";
 import { gate, publish } from "./publish.ts";
-import { review, verify } from "./review.ts";
+import { review, skipUnconfiguredVerification, verify } from "./review.ts";
 import { Duration, Effect, FiberSet, Queue } from "effect";
 import { plan } from "./planning.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem, type Problem } from "./errors.ts";
 import { checkoutIdentity, clean, prepare, recordedCommit } from "./git.ts";
 import { discardStale } from "./jobs.ts";
-import { invalidate, type Task, type TaskStart } from "./model.ts";
+import { invalidate, verificationSkipText, type Task, type TaskStart } from "./model.ts";
 import { Store } from "./store.ts";
 import { RegisterChild } from "./process.ts";
 import { fresh, refreshClaim, sync } from "./sync.ts";
@@ -200,6 +200,7 @@ export const retry = Effect.fn("retry")(function* (
   const t = yield* attempt(() => db.get(n, revision));
   if (!t || !["incomplete", "manual"].includes(t.status))
     return yield* problem("仅可重试验证不完整或已转人工的任务");
+  const skipped = t.status === "incomplete" && skipUnconfiguredVerification(p, t);
   // A failed maintainer may have left partial rule edits. Never carry those
   // edits into a session that is asked to reconsider the original coverage.
   let stale: { dir: string; candidate: string } | undefined;
@@ -218,7 +219,9 @@ export const retry = Effect.fn("retry")(function* (
   yield* attempt(() =>
     db.saveAction(
       t,
-      "用户要求重试当前阶段" + (stale ? " · 原维护目录 " + stale.dir : ""),
+      (skipped
+        ? verificationSkipText + "，等待合并核对"
+        : "用户要求重试当前阶段") + (stale ? " · 原维护目录 " + stale.dir : ""),
       addedMinutes,
     ),
   );

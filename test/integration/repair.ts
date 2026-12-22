@@ -181,8 +181,8 @@ export function assertRepairResult(
   assert.equal(merged.review?.dir, held.review?.dir);
   assert.equal(merged.checks?.items[0]?.dir, held.checks?.items[0]?.dir);
   assert.notEqual(merged.verification?.dir, held.verification?.dir);
-  assert.equal(merged.verification?.items.length, 5);
   assert.equal(merged.verification?.status, "passed");
+  assert.equal(merged.verification.items.length, 5);
   assert.equal(merged.tokens, 16 * 29);
   assert.deepEqual(
     calls,

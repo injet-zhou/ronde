@@ -65,6 +65,15 @@ export type CheckItem = {
   status: Verdict;
 };
 export type CheckReport = Binding & { status: Verdict; items: CheckItem[] };
+export type VerificationReport = Binding & Verification & { dir: string; evidence: Manifest };
+// Only the scheduler can skip acceptance. The agent's verdict schema stays strict.
+type VerificationSkip = Binding & {
+  status: "skipped";
+  reason: "no-skill";
+  dir?: never;
+  evidence?: never;
+};
+export const verificationSkipText = "未配置 verifySkill，已跳过独立验收";
 export type Feedback = {
   stage: string;
   summary: string;
@@ -151,7 +160,7 @@ export interface Task {
   mergedAt?: string;
   mergeWarning?: string;
   trial?: Trial;
-  verification?: Binding & Verification & { dir: string; evidence: Manifest };
+  verification?: VerificationReport | VerificationSkip;
   review?: Binding & Review & { dir: string; evidence: Manifest };
   pending?: {
     questionIds?: true;
@@ -231,6 +240,20 @@ export function binding(t: Task): Binding {
 }
 export function current(t: Task, bound?: Binding) {
   return !!bound && bound.head === t.head && bound.base === t.base && bound.version === t.version;
+}
+
+export function reviewed(t: Task) {
+  return current(t, t.review) && t.review?.status === "passed";
+}
+
+// Remote CI and environment failures can be retried on the same commit.
+// Only a confirmed review/acceptance defect calls for a local correction.
+export function manualDefect(t: Task) {
+  return (
+    t.status === "manual" &&
+    !t.pending &&
+    (t.feedback?.stage === "review" || t.feedback?.stage === "verify")
+  );
 }
 export function abandonPending(t: Task) {
   if (t.pending?.kind === "agent") t.unknownUsage++;

@@ -359,10 +359,14 @@ test("a partial large report never replaces the previous snapshot or leaves inco
 });
 
 test("old retry and trial commands cannot acknowledge a different pause or overwrite fresher observations", (t) => {
-  const f = lab(t, [ticket(157)], { checks: green });
+  const f = lab(t, [ticket(157)], {
+    checks: green,
+    verifySkill: ".agents/skills/verify-readme/SKILL.md",
+  });
   f.setup(worker + review + verification);
   const [first] = JSON.parse(f.cli("run", "--report", "--json"));
   assert.equal(first.status, "incomplete", first.message);
+  assert.match(first.message, /缺少必要文件.*verify-readme/);
   const html = () => readFileSync(join(f.data, "reports", "overview.html"), "utf8");
   const retry = ["retry", "157", "--revision", String(first.revision), "--add-minutes", "0.5"];
   assert.ok(html().includes('data-copy="ronde retry 157 --revision ' + first.revision + '"'));

@@ -5,7 +5,12 @@ import { stripVTControlCharacters } from "node:util";
 import { pullLabel } from "./hosting.ts";
 import type { Project } from "./config.ts";
 import type { metrics } from "./metrics.ts";
-import type { SyncHealth, Task, TaskView as View } from "./model.ts";
+import {
+  verificationSkipText,
+  type SyncHealth,
+  type Task,
+  type TaskView as View,
+} from "./model.ts";
 import { requirements, type Brief } from "./protocol.ts";
 import {
   agentStage,
@@ -363,6 +368,10 @@ export function detail(t: View, health: SyncHealth, p: Project) {
     ["独立验收", t.verification],
   ] as const) {
     if (!report) continue;
+    if (report.status === "skipped") {
+      lines.push("", verificationSkipText);
+      continue;
+    }
     lines.push("", name + " · " + report.status, report.summary, report.dir);
     if ("probes" in report)
       for (const probe of report.probes)
@@ -376,8 +385,9 @@ export function detail(t: View, health: SyncHealth, p: Project) {
     for (const gap of report.gaps) lines.push("缺口    " + gap);
     for (const risk of report.risks) lines.push("未证实  " + risk);
   }
-  for (const item of t.verification?.items ?? [])
-    lines.push(item.id + "  " + item.method + " → " + item.observed, "    " + item.evidence);
+  if (t.verification && t.verification.status !== "skipped")
+    for (const item of t.verification.items)
+      lines.push(item.id + "  " + item.method + " → " + item.observed, "    " + item.evidence);
   const rules = t.proposal ?? t.maintenance;
   if (rules)
     lines.push(

@@ -450,7 +450,8 @@ function gate(t) {
     t.status === "done"
       ? "该任务已合并至 " + app.project.base + "。"
       : t.status === "ready"
-        ? "本地验收已通过。合并前请再次核对远端检查和提交。"
+        ? (t.verificationSkipped ? "仓库检查和独立审查已通过。" : "本地验收已通过。") +
+          "合并前请再次核对远端检查和提交。"
         : t.status === "pending"
           ? t.message || "等待远端检查完成。"
           : null;
@@ -502,7 +503,7 @@ const stageHelp = [
   "代码实现后会按配置运行仓库检查。失败时可在这里查阅输出。",
   "独立审查会核对改动范围、复现过程和潜在回归。",
   "独立验收会逐项核对任务说明，并保存观测结果和证据。",
-  "通过本地验收和远端必需检查后，由你在代码托管平台合并改动。",
+  "完成本地核对和远端必需检查后，由你在代码托管平台合并改动。",
 ];
 function summaryFor(t, index) {
   const s = t.brief;
@@ -576,8 +577,13 @@ function summaryFor(t, index) {
     }
     case 4: {
       const v = t.verification;
+      if (t.verificationSkipped)
+        return sub("验收结论", para(v.summary) + go("proof", "查看检查与审查记录"));
       return (
-        (v ? sub("验收结论", para(v.summary), verdict(v.status)) + observations(v) : "") +
+        (v
+          ? sub("验收结论", para(v.summary), verdict(v.status)) +
+            observations(v, t.handoff?.needsCommit && t.feedback?.stage === "verify")
+          : "") +
         sub("逐项证据", proofRows(s, v), go("proof", "汇总核对")) +
         (v ? logs("verify", "查看验收日志") : "")
       );
@@ -700,17 +706,19 @@ function brief(t) {
   );
 }
 function proof(t) {
-  const v = t.verification,
+  const v = t.verificationSkipped ? undefined : t.verification,
     r = t.review;
   const passed = v?.items.filter((i) => i.status === "passed").length ?? 0;
   const total = t.brief?.requirements.length ?? 0;
   return (
-    `<div class="evidence-heading"><div>${title("验收覆盖")}<p class="muted">${total ? `${passed} / ${total} 条要求已通过` : "尚无任务说明"}</p></div>
+    `<div class="evidence-heading"><div>${title("验收覆盖")}<p class="muted">${t.verificationSkipped ? h(t.verification.summary) : total ? `${passed} / ${total} 条要求已通过` : "尚无任务说明"}</p></div>
     ${action("audit", "核对存档", "verify")}</div>` +
     (t.mergeWarning ? alert(t.mergeWarning) : "") +
     (t.recordedStatus ? alert(t.message) : "") +
-    (v ? para(v.summary) + observations(v) : alert("尚未生成独立验收报告。", "waiting")) +
-    proofRows(t.brief, v) +
+    (t.verificationSkipped
+      ? ""
+      : (v ? para(v.summary) + observations(v) : alert("尚未生成独立验收报告。", "waiting")) +
+        proofRows(t.brief, v)) +
     (v ? logs("verify", "查看验收日志") : "") +
     (t.checks ? sub("仓库检查", checks(t.checks.items), verdict(t.checks.status)) : "") +
     (t.maintenance ? sub("验证规则变更", ruleInfo(t.maintenance), logs("maintain")) : "") +

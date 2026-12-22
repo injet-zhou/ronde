@@ -101,6 +101,7 @@ test("copied offline commands round-trip a revision, selection, local merge and 
   assert.equal(chosen.status, "ready", chosen.message);
   assert.equal(chosen.spec?.choice?.index, 2);
   assert.equal(chosen.version, 3);
+  assert.equal(chosen.verification?.status, "passed");
   assert.ok(
     chosen.verification?.items.some((item) => item.id === "D1" && item.status === "passed"),
   );

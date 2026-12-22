@@ -196,6 +196,7 @@ test("installed watchers hand off a live implementation, an approval and a missi
       assert.equal(ready.pull?.number, paused.pull?.number);
       assert.equal(ready.head, ready.pull?.head);
       assert.equal(ready.head, ready.verification?.head);
+      assert.equal(ready.verification?.status, "passed");
       assert.equal(ready.verification?.items.find((i) => i.id === "D1")?.status, "passed");
       assert.equal(ready.verification?.items.find((i) => i.id === "V1")?.status, "passed");
       assert.equal(f.git("rev-list", "--count", "main.." + ready.branch), "2");

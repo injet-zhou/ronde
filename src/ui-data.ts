@@ -2,7 +2,7 @@ import { forgeLinks } from "./hosting.ts";
 import { dirname, join } from "node:path";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import type { Project } from "./config.ts";
-import type { TaskView, RuleProposal, CheckItem } from "./model.ts";
+import { verificationSkipText, type TaskView, type RuleProposal, type CheckItem } from "./model.ts";
 import { ciPassed, ciUrl } from "./ci.ts";
 import { metrics } from "./metrics.ts";
 import { requirements, type Brief } from "./protocol.ts";
@@ -104,6 +104,7 @@ function present(t: TaskView) {
     dispatched: t.running ? t.pending?.dispatchedAt : undefined,
     repairs: t.repairs,
     warning: !!t.mergeWarning,
+    verificationSkipped: t.verification?.status === "skipped",
     passed: [
       !!t.spec &&
         !t.spec.questions.length &&
@@ -379,7 +380,10 @@ export function readTask(p: Project, id: number) {
       items: checks.items.map(check),
     },
     review: review && { ...review, evidence: undefined },
-    verification: verification && { ...verification, evidence: undefined },
+    verification:
+      verification?.status === "skipped"
+        ? { ...verification, summary: verificationSkipText }
+        : verification && { ...verification, evidence: undefined },
     feedback: feedback && { ...feedback, checks: feedback.checks?.map(check) },
     history: history.map(event),
   };

@@ -164,11 +164,13 @@ function renderFilters(rows) {
     );
 }
 export function phaseState(t, i) {
+  if (i === 4 && t.verificationSkipped) return "skipped";
   if (t.stage === i && t.status !== "done") return tone(t);
   if (t.passed[i]) return "done";
   return "later";
 }
 export function phaseLabel(t, i) {
+  if (i === 4 && t.verificationSkipped) return "已跳过";
   if (i === t.stage && t.status !== "done") {
     if (t.running || t.status === "decision") return t.phase + " · " + t.label;
     if (t.status === "queued" && !t.recovery) return t.phase + " · 待执行";

@@ -75,7 +75,8 @@ const agentCheck = Effect.fn("doctor.agent")(function* (p: Project, agent: Agent
 });
 
 const missingSkill = Effect.fn("doctor.missingSkill")(function* (p: Project, target?: string) {
-  if (!target) return yield* problem("请指定仓库的 verify-xxx/SKILL.md");
+  const message = "未配置 verifySkill，将跳过独立验收";
+  if (!target) return message;
   const output = yield* git(
     p.root,
     "ls-tree",
@@ -86,11 +87,7 @@ const missingSkill = Effect.fn("doctor.missingSkill")(function* (p: Project, tar
     ...skillDirs.map((d) => ":(literal)" + d),
   );
   const candidates = verificationCandidates(output.split("\0"));
-  return yield* problem(
-    candidates.length
-      ? "请将 verifySkill 配置为目标分支中的一个路径\n" + candidates.join("\n")
-      : "目标分支未找到常规目录下的验收 Skill，请提交并指定 verify-xxx/SKILL.md",
-  );
+  return candidates.length ? message + "。可选路径\n" + candidates.join("\n") : message;
 });
 
 // Literal Git pathspecs can intentionally target a file that will be
@@ -198,7 +195,7 @@ export const diagnose = Effect.fn("diagnose")(function* (p: Project) {
   }
   yield* check("Agent CLI", agentCheck(p, p.agent));
   for (const stage of agentStage.literals)
-    if (p.stageAgents?.[stage])
+    if (p.stageAgents?.[stage] && (stage !== "verify" || p.verifySkill))
       yield* check("Agent CLI · " + stage, agentCheck(p, repositoryAgent(p, stage)));
   // MCP is opt-in. Missing optional dependencies should not stop tasks
   // which never request them. Never connect to a server during diagnosis.
