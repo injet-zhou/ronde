@@ -1,7 +1,7 @@
 import { ciUrl } from "./ci.ts";
 import { stripVTControlCharacters } from "node:util";
 import { problem } from "./errors.ts";
-import type { Task } from "./model.ts";
+import { verificationSkipText, type Task } from "./model.ts";
 import { requirements } from "./protocol.ts";
 
 // Only the managed block is serialized. Raw execution logs stay on the user's machine.
@@ -83,7 +83,9 @@ function renderBlock(t: Task, ready: boolean, start: string, end: string, width:
           " · 实际 " +
           line(probe.actual),
       );
-    const risks = [...t.review.risks, ...t.verification.risks];
+    const verification = t.verification;
+    const skipped = verification.status === "skipped";
+    const risks = [...t.review.risks, ...(skipped ? [] : verification.risks)];
     for (const risk of risks) header.push("- 未证实风险 · " + line(risk));
     if (t.maintenance) {
       header.push("", "#### 验证规则", line(t.maintenance.summary));
@@ -98,8 +100,9 @@ function renderBlock(t: Task, ready: boolean, start: string, end: string, width:
         );
       if (t.maintenance.approvedAt) header.push("- 人工确认于 " + t.maintenance.approvedAt);
     }
+    if (skipped) return [...header, "", "#### 独立验收", verificationSkipText, end].join("\n");
     header.push("", "#### 验收证据");
-    const evidence = new Map(t.verification.items.map((i) => [i.id, i]));
+    const evidence = new Map(verification.items.map((i) => [i.id, i]));
     for (const r of requirements(spec)) {
       const item = evidence.get(r.id);
       if (!item) throw problem("验收证据缺少 " + r.id);

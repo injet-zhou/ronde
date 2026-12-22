@@ -19,7 +19,13 @@ import {
 } from "./html.ts";
 import { metrics } from "./metrics.ts";
 import type { Ledger } from "./store.ts";
-import type { RuleProposal, SyncHealth, TaskView as Row, Verdict } from "./model.ts";
+import {
+  verificationSkipText,
+  type RuleProposal,
+  type SyncHealth,
+  type TaskView as Row,
+  type Verdict,
+} from "./model.ts";
 import {
   stateLabel as state,
   recoveryHelp,
@@ -89,7 +95,11 @@ function progress(t: Row) {
     ]);
   }
   steps.push(
-    ["验收", t.verification?.status === "passed", "verify"],
+    [
+      t.verification?.status === "skipped" ? "验收已跳过" : "验收",
+      t.verification?.status === "passed",
+      "verify",
+    ],
     ["合并", t.status === "done", "gate"],
   );
   const current =
@@ -117,7 +127,7 @@ function links(t: Row) {
   return [
     t.checks?.items.map((i) => [i.name, local(i.dir, "stdout.log")]),
     t.review && [["审查记录", local(t.review.dir, "report.json")]],
-    t.verification && [["验收记录", local(t.verification.dir, "report.json")]],
+    t.verification?.dir ? [["验收记录", local(t.verification.dir, "report.json")]] : undefined,
   ].flatMap((item) => item ?? []);
 }
 
@@ -459,7 +469,7 @@ function proof(t: Row) {
         </div>
       </details>`
     : undefined;
-  const report = t.verification;
+  const report = t.verification?.status === "skipped" ? undefined : t.verification;
   const review = t.review;
   const items = t.spec ? requirements(t.spec) : [];
   const observed = new Map<string, NonNullable<typeof report>["items"][number] | null>();
@@ -468,6 +478,7 @@ function proof(t: Row) {
   }
   return html`
     ${priority && html`<section class="proof">${remote}</section>`}
+    ${t.verification?.status === "skipped" && html`<section class="proof"><p>${verificationSkipText}</p></section>`}
     ${
       report &&
       html`<section class="proof">
