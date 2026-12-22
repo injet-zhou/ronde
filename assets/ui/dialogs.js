@@ -284,7 +284,10 @@ async function project() {
       ${p.stageAgents.map(({ stage, driver, model }) => pair(p.stages[stage] ?? stage, [driver, model].filter(Boolean).join(" · "))).join("")}
       ${pair("并发上限", p.maxWorkers + " 个任务")}${pair("修复上限", p.maxRepairs + " 轮")}
       ${pair("调度间隔", p.pollSeconds + " 秒")}${pair("单步超时", p.timeoutSeconds + " 秒")}
-      ${pair("仓库检查", p.checks.join("、") || "未配置")}${pair("验收技能", p.verify || "未配置")}
+      ${Object.entries(p.stageTimeoutSeconds ?? {})
+        .map(([stage, seconds]) => pair((p.stages[stage] ?? stage) + "超时", seconds + " 秒"))
+        .join("")}
+      ${pair("仓库检查", p.checks.join("、") || "未配置")}${pair("验收技能", p.verify || "未配置，将跳过独立验收")}
       ${pair("功能清单", p.featureMap || "未配置")}${pair("远端检查", p.remoteChecks ? p.requiredContexts?.join("、") || "已开启" : "已关闭")}
     </dl>`,
       ) +

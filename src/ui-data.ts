@@ -176,6 +176,7 @@ export function configuration(p: Project) {
     maxRepairs: p.maxRepairs,
     pollSeconds: p.pollSeconds,
     timeoutSeconds: p.timeoutSeconds,
+    stageTimeoutSeconds: p.stageTimeoutSeconds,
     checks: p.checks.map((c) => c.name),
     remoteChecks: p.remoteChecks,
     verify: p.verifySkill,

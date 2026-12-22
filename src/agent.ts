@@ -30,14 +30,21 @@ export const AgentInstructions =
 export function sessionAgent(p: Project, t: Task, stage: AgentStage) {
   return attempt(() => {
     if (stage !== t.phase) throw problem("执行器阶段与任务不符");
-    return agentFor(p, t, stage);
+    return {
+      ...agentFor(p, t, stage),
+      timeoutSeconds: p.stageTimeoutSeconds?.[stage] ?? p.timeoutSeconds,
+    };
   });
 }
+
+// A pending dispatch must reproduce the original request bytes, including its
+// instructions. Unmarked pending jobs predate the stage-specific guidance.
+export const stageGuidance = (t: Task) => !t.pending || !!t.pending.stageGuidance;
 
 export function ask<A>(
   p: Project,
   t: Task,
-  agent: ResolvedAgent,
+  agent: ResolvedAgent & { timeoutSeconds: number },
   schema: S.Decoder<A>,
   instructions: string,
   context: Record<string, unknown> = {},
@@ -88,7 +95,7 @@ export function ask<A>(
         command,
         env: agentEnvironment(agent, writable),
         cwd,
-        timeoutSeconds: p.timeoutSeconds,
+        timeoutSeconds: agent.timeoutSeconds,
         kind: "agent",
         agent: snapshot(agent),
         driver: servers.length ? agent.driver : undefined,
@@ -99,14 +106,16 @@ export function ask<A>(
     );
     const { file, read } = yield* Effect.promise(() => recordUsage(t, dir, agent.driver, exit));
     if (exit.code !== 0 || exit.error) {
+      const timedOut = exit.error === "命令超时";
       return yield* problem(
         "Agent " +
           stage +
           " " +
           (exit.error || "退出码 " + exit.code) +
+          (timedOut ? "（" + agent.timeoutSeconds + " 秒）" : "") +
           " · " +
           join(dir, "stderr.log") +
-          (streamed ? " · " + file : ""),
+          (streamed || timedOut ? " · " + join(dir, "stdout.log") : ""),
       );
     }
     const result = yield* attempt(() => {

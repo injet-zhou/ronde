@@ -35,6 +35,7 @@ const configSchema = S.Struct({
   maxRepairs: S.Int.check(S.isBetween({ minimum: 0, maximum: 100 })),
   pollSeconds: positive,
   timeoutSeconds: positive,
+  stageTimeoutSeconds: S.optionalKey(S.Record(agentStage, S.optionalKey(positive))),
   agent: agentSchema,
   mcp: S.optionalKey(mcpPolicy),
   stageAgents: S.optionalKey(S.Record(agentStage, S.optionalKey(stageSchema))),
@@ -150,6 +151,8 @@ export function checkGap(p: Config) {
 }
 
 function policyKey(p: Config) {
+  // Time limits belong to the individual dispatch key. Changing them
+  // doesn't invalidate completed checks or a previously approved patch.
   // Only old policies whose stage now inherits a previously omitted model
   // need a new key. Unchanged policies can still recover old receipts.
   const inheritsStageModel =

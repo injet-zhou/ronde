@@ -151,29 +151,32 @@ ronde run --global --watch --max-workers 3 --report
 
 完整 JSON 见 [GitHub](../examples/ronde.config.json) 和 [GitLab](../examples/ronde.gitlab.config.json) 示例。`--config` 只指定策略文件，数据库仍归属于 Git 公共目录。配置使用严格字段校验。示例中的路径和检查应替换为目标项目的实际值。
 
-| 字段                | 用途                                                                                                        |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `repo`              | GitHub 的 `owner/name` 或 GitLab 的 `group/sub/project`，与 Git 远端对应                                    |
-| `base`              | 目标分支名。初始化时优先使用 `origin/HEAD`                                                                  |
-| `remote`            | Git 远端名，默认 `origin`                                                                                   |
-| `label`             | 唯一的领取标签，默认 `agent-ready`                                                                          |
-| `forge`             | `github` 使用 gh，`gitlab` 使用 GitLab REST，`local` 使用本机文件和 Git 远端                                |
-| `gitlabUrl`         | 仅 GitLab。包含可选端口和子路径的站点根地址，默认 `https://gitlab.com`                                      |
-| `gitlabSshHost`     | 仅在 SSH 和 Web 使用不同主机名时设置，需一并指定 `gitlabUrl`                                                |
-| `maxWorkers`        | 1–100，默认 10。按机器资源和模型额度调整                                                                    |
-| `maxRepairs`        | 0–100，默认 2。0 表示第一次确认缺陷后转人工                                                                 |
-| `pollSeconds`       | 1–86400，默认 60                                                                                            |
-| `timeoutSeconds`    | 单次 Agent 或仓库检查的超时秒数，默认 1800                                                                  |
-| `agent`             | 默认执行器。`driver` 为 `codex`、`pi`、`opencode` 或 `json`，`command` 为程序与参数数组。前三者可选 `model` |
-| `stageAgents`       | 可选。按 [Agent 阶段](agent-protocol.md#阶段) 覆盖驱动、命令或模型。详见[继承规则](agent-protocol.md)       |
-| `mcp`               | 可选。`servers` 列出当前仓库的可信连接和工具，需在任务上单独授权。见[任务级 MCP](#任务级-mcp)。             |
-| `checks`            | 必需检查列表，每个 `name` 唯一，每个 `command` 是非空参数数组                                               |
-| `verifySkill`       | 当前仓库 `verify-xxx/SKILL.md` 的相对路径。为空时无法完成验收                                               |
-| `featureMap`        | 行为和验证覆盖清单的文件路径。没有清单时填 `null`                                                           |
-| `verificationPaths` | 其他受保护的验证文件或目录，相对仓库根目录，使用字面路径                                                    |
-| `remoteChecks`      | 默认 `true`，核对 GitHub 必需检查或 GitLab 流水线。仅在确认无需远程检查时关闭                               |
-| `requiredContexts`  | 可选。必须出现的 GitHub 检查名或 GitLab Job 名，可防止慢启动的 CI 漏报                                      |
-| `worktreeRoot`      | 可选。任务目录父路径，可以是绝对路径或相对主仓库的路径                                                      |
+| 字段                  | 用途                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `repo`                | GitHub 的 `owner/name` 或 GitLab 的 `group/sub/project`，与 Git 远端对应                                    |
+| `base`                | 目标分支名。初始化时优先使用 `origin/HEAD`                                                                  |
+| `remote`              | Git 远端名，默认 `origin`                                                                                   |
+| `label`               | 唯一的领取标签，默认 `agent-ready`                                                                          |
+| `forge`               | `github` 使用 gh，`gitlab` 使用 GitLab REST，`local` 使用本机文件和 Git 远端                                |
+| `gitlabUrl`           | 仅 GitLab。包含可选端口和子路径的站点根地址，默认 `https://gitlab.com`                                      |
+| `gitlabSshHost`       | 仅在 SSH 和 Web 使用不同主机名时设置，需一并指定 `gitlabUrl`                                                |
+| `maxWorkers`          | 1–100，默认 10。按机器资源和模型额度调整                                                                    |
+| `maxRepairs`          | 0–100，默认 2。0 表示第一次确认缺陷后转人工                                                                 |
+| `pollSeconds`         | 1–86400，默认 60                                                                                            |
+| `timeoutSeconds`      | 单次 Agent 或仓库检查的默认时限，初始值为 1800 秒                                                           |
+| `stageTimeoutSeconds` | 可选。按 [Agent 阶段](agent-protocol.md#阶段) 指定时限，取值为 1 到 86400 之间的整数秒                      |
+| `agent`               | 默认执行器。`driver` 为 `codex`、`pi`、`opencode` 或 `json`，`command` 为程序与参数数组。前三者可选 `model` |
+| `stageAgents`         | 可选。按 [Agent 阶段](agent-protocol.md#阶段) 覆盖驱动、命令或模型。详见[继承规则](agent-protocol.md)       |
+| `mcp`                 | 可选。`servers` 列出当前仓库的可信连接和工具，需在任务上单独授权。见[任务级 MCP](#任务级-mcp)。             |
+| `checks`              | 必需检查列表，每个 `name` 唯一，每个 `command` 是非空参数数组                                               |
+| `verifySkill`         | 可选的 `verify-xxx/SKILL.md` 相对路径。省略或设为 `null` 时跳过独立验收                                     |
+| `featureMap`          | 行为和验证覆盖清单的文件路径。没有清单时填 `null`                                                           |
+| `verificationPaths`   | 其他受保护的验证文件或目录，相对仓库根目录，使用字面路径                                                    |
+| `remoteChecks`        | 默认 `true`，核对 GitHub 必需检查或 GitLab 流水线。仅在确认无需远程检查时关闭                               |
+| `requiredContexts`    | 可选。必须出现的 GitHub 检查名或 GitLab Job 名，可防止慢启动的 CI 漏报                                      |
+| `worktreeRoot`        | 可选。任务目录父路径，可以是绝对路径或相对主仓库的路径                                                      |
+
+例如，保留 `"timeoutSeconds": 1800` 并添加 `"stageTimeoutSeconds": { "maintain": 3600 }`，可以让规则维护运行至多一小时。其他 Agent 和各条仓库检查仍各有 30 分钟。时限随每次派发写入 `job.json`，调整它不影响已完成的检查。请在没有待恢复执行时修改配置并重启工作台。若原执行尚待恢复，时限不匹配会触发输入校验失败，Ronde 会保留现场。
 
 `init` 不访问远端。省略 `--base` 时优先读取 `origin/HEAD`，缺失时使用当前分支，游离状态下回退到 `main`。请核对初始化输出的仓库和目标分支。同名分支上会查看工作目录中受 Git 跟踪或未被忽略的常规文件。其他分支上优先查看本地远端跟踪分支，其次是对应的本地分支。均不存在时保留显式的 `--verify`，其他项目需要手动配置。`init --json` 的 `detectedFrom` 对应 `worktree`、完整的 Git 引用或 `null`。
 

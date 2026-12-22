@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Effect } from "effect";
-import { ask, sessionAgent } from "./agent.ts";
+import { ask, sessionAgent, stageGuidance } from "./agent.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { digest } from "./files.ts";
@@ -199,6 +199,7 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
   const required = requirements(t.spec!);
   const previous = yield* previousRules(t, paths);
   const priorDiff = previous && (yield* ruleDiff(t, previous.files, previous.reference, t.head!));
+  const agent = yield* sessionAgent(p, t, "maintain");
   const {
     result,
     dir: evidence,
@@ -206,7 +207,7 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
   } = yield* ask(
     p,
     t,
-    yield* sessionAgent(p, t, "maintain"),
+    agent,
     maintenanceSchema,
     "Apply maintain-verification-skill. You may ONLY edit the listed verification paths. " +
       "Reconcile affected features in this session. Perform the source and live checks yourself. " +
@@ -216,7 +217,13 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
       "If previousRules is present, account for changes to those reviewed rules even when they disappear from the diff against the base. " +
       "Flag every potential relaxation. Do not commit. If no coverage change is needed, leave files unchanged. " +
       "A ruleRequest records a specific update requested by the Worker. Validate it against confirmed requirements. An empty implementation diff is expected for verification-only tasks. If the requested change cannot be made, explain the gap. " +
-      "When ruleFeedback is present, the user rejected a prior proposal. Follow their reason and preserve existing assertions.",
+      "When ruleFeedback is present, the user rejected a prior proposal. Follow their reason and preserve existing assertions." +
+      (stageGuidance(t)
+        ? ` This session has a hard limit of ${agent.timeoutSeconds} seconds. Reserve time for cleanup and the final JSON report. ` +
+          "Use focused live checks for the required coverage and re-run affected probes after edits. " +
+          "Ronde runs the configured repository checks after applying rule changes. Avoid repeating the full suite here. " +
+          "Keep assertions that expose product defects and describe those failures in summary. Report any missing required coverage in gaps."
+        : ""),
     {
       skill: yield* skill(t, "maintain-verification-skill"),
       spec: t.spec,

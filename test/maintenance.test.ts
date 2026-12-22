@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { load, locate } from "../src/config.ts";
+import { configuration } from "../src/ui-data.ts";
 import { green, maintenance, review, verification, worker } from "./actors.ts";
 import { crashController, enableVerify, lab, ticket } from "./fixture.ts";
 
@@ -696,6 +698,74 @@ test("terminating checks early or removing an empty verification marker requires
 
 const ruleOnlyWorker =
   'if(stage==="implement")reply({summary:"Cover the numbered empty state",gaps:[],needsRuleUpdate:true});';
+
+test("a maintenance timeout is isolated and a new limit applies only to subsequent maintenance", (t) => {
+  const f = lab(t, [ticket(204)], { checks: green, timeoutSeconds: 1800 });
+  enableVerify(f);
+  const project = () => load(locate(f.repo));
+  const { policyKey } = project();
+  for (const stageTimeoutSeconds of [
+    { check: 1 },
+    { typo: 1 },
+    ...[0, 1.5, "60", 86401].map((maintain) => ({ maintain })),
+  ]) {
+    f.configure({ stageTimeoutSeconds });
+    assert.throws(project);
+  }
+  f.configure({ stageTimeoutSeconds: { maintain: 1 } });
+  assert.equal(project().policyKey, policyKey);
+  const file = ".agents/skills/verify-readme/SKILL.md";
+  f.setup(
+    ruleOnlyWorker +
+      `
+    if (stage === "maintain") {
+      appendFileSync("${file}", "partial timeout edit");
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+  `,
+  );
+  const [blocked] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(blocked.phase, "maintain");
+  assert.equal(blocked.status, "incomplete");
+  assert.match(blocked.message, /命令超时.*1 秒.*stdout.log/);
+  assert.equal(blocked.proposal, undefined);
+  assert.equal(blocked.checks, undefined);
+  assert.equal(blocked.pending, undefined);
+  const draft = join(blocked.ruleTree, file);
+  assert.match(readFileSync(draft, "utf8"), /partial timeout edit/);
+
+  f.configure({ stageTimeoutSeconds: { maintain: 3600 } });
+  const p = project();
+  assert.equal(p.policyKey, policyKey);
+  assert.equal(configuration(p).timeoutSeconds, 1800);
+  assert.deepEqual(configuration(p).stageTimeoutSeconds, { maintain: 3600 });
+  f.setup(maintenance + review + verification);
+  f.cli("retry", "204", "--revision", String(blocked.revision));
+  const [done] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(done.status, "ready", done.message);
+  const job = (dir: string) => JSON.parse(readFileSync(join(dir, "job.json"), "utf8"));
+  assert.deepEqual(
+    done.agentRuns.map(({ stage, dir }: { stage: string; dir: string }) => [
+      stage,
+      job(dir).timeoutSeconds,
+    ]),
+    [
+      ["assess", 1800],
+      ["implement", 1800],
+      ["maintain", 1],
+      ["maintain", 3600],
+      ["review", 1800],
+      ["verify", 1800],
+    ],
+  );
+  assert.equal(job(done.checks.items[0].dir).timeoutSeconds, 1800);
+  const requests = f.requests().filter((r) => r.stage === "maintain");
+  assert.notEqual(requests[0]!.cwd, requests[1]!.cwd);
+  assert.match(requests[1]!.instructions, /3600 seconds.*focused live checks.*full suite/);
+  assert.doesNotMatch(f.git("show", done.head + ":" + file), /partial timeout edit/);
+  assert.match(readFileSync(draft, "utf8"), /partial timeout edit/);
+  f.cli("audit", "204");
+});
 
 test("a verification-only issue creates one real rule commit without unrelated worker edits", (t) => {
   const f = lab(t, [ticket(201, { title: "补充空状态验收规则" })], { checks: green });

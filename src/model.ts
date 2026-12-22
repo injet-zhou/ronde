@@ -154,6 +154,9 @@ export interface Task {
   verification?: Binding & Verification & { dir: string; evidence: Manifest };
   review?: Binding & Review & { dir: string; evidence: Manifest };
   pending?: {
+    questionIds?: true;
+    stageGuidance?: true;
+    coverageHint?: true;
     mcp?: SessionPolicy;
     dir: string;
     key: string;

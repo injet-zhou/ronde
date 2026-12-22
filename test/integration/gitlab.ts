@@ -25,6 +25,7 @@ test("self-managed GitLab from labelled issues through MR checks, withdrawal, me
     'if(process.env.GITLAB_TOKEN||process.env.GLAB_TOKEN||process.env.CI_JOB_TOKEN)throw Error("GitLab token leaked");';
   const model = "opencode-go/deepseek-v4.1-flash";
   f.configure({
+    stageTimeoutSeconds: { maintain: 3600 },
     stageAgents: {
       reframe: { driver: "pi", command: [process.execPath, "do-not-display"], model },
       sharpen: { driver: "opencode", command: [process.execPath, "do-not-display"], model },
@@ -187,6 +188,7 @@ test("self-managed GitLab from labelled issues through MR checks, withdrawal, me
   if (process.argv.includes("--package"))
     assert.ok(JSON.parse(settings).command.includes("/dist/cli.js"));
   assert.equal(JSON.parse(settings).links.pull, instance + "/" + project + "/-/merge_requests/");
+  assert.deepEqual(JSON.parse(settings).stageTimeoutSeconds, { maintain: 3600 });
   assert.deepEqual(
     JSON.parse(settings).stageAgents.map((row: { driver: string }) => row.driver),
     ["pi", "opencode"],
