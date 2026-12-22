@@ -10,8 +10,36 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { settings } from "../src/driver-settings.ts";
+import { settings, verifyCodexProfile } from "../src/driver-settings.ts";
 import { enableVerify, fixture, lab, local, ticket } from "./fixture.ts";
+
+test("Codex checks the rendered profile and rejects lost, injected and changed settings without leaking values", (t) => {
+  const { root } = fixture(t);
+  const file = join(root, "config.toml");
+  const config =
+    'approval_policy = "on-request"\napprovals_reviewer = "auto_review"\n[model_providers.test]\nname = "private-provider"';
+  const original = parseToml(config);
+  writeFileSync(file, config);
+  verifyCodexProfile(original, file);
+  for (const changed of [
+    config.replace("on-request", "never"),
+    config.replace('approvals_reviewer = "auto_review"', ""),
+    config.replace("private-provider", "private-changed"),
+    'bad = "private-secret',
+  ]) {
+    writeFileSync(file, changed);
+    assert.throws(
+      () => verifyCodexProfile(original, file),
+      (error: Error) => {
+        assert.match(error.message, /Codex 隔离配置/);
+        assert.doesNotMatch(error.message, /private|never|auto_review/);
+        return true;
+      },
+    );
+  }
+  writeFileSync(file, 'approval_policy="never"');
+  assert.throws(() => verifyCodexProfile({}, file), /approval_policy/);
+});
 
 test("Codex inherits only configured approval fields on each new session", (t) => {
   const { root } = fixture(t);

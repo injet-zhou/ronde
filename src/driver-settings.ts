@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml, stringify } from "smol-toml";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
 import type { AgentConfig } from "./config.ts";
@@ -45,6 +46,40 @@ function pick(record: Record<string, unknown>, keys: string[]) {
     keys.filter((key) => Object.hasOwn(record, key)).map((key) => [key, record[key]]),
   );
 }
+
+const codexInherited = [
+  "approval_policy",
+  "approvals_reviewer",
+  "model",
+  "model_provider",
+  "model_providers",
+  "model_context_window",
+  "model_reasoning_effort",
+  "model_auto_compact_token_limit",
+  "model_reasoning_summary",
+  "model_verbosity",
+  "service_tier",
+  "cli_auth_credentials_store",
+  "openai_base_url",
+  "chatgpt_base_url",
+];
+
+// Read back the bytes the CLI will use. Never include profile values or
+// parser diagnostics (which may quote credentials) in a durable receipt.
+export class ProfileMismatch extends Error {}
+
+export function verifyCodexProfile(source: Record<string, unknown>, file: string) {
+  let rendered;
+  try {
+    rendered = parseToml(readText(file));
+  } catch {
+    throw new ProfileMismatch("无法核对 Codex 隔离配置");
+  }
+  for (const key of codexInherited) {
+    if (!isDeepStrictEqual(source[key], rendered[key]))
+      throw new ProfileMismatch("Codex 隔离配置与继承设置不一致 · " + key);
+  }
+}
 function jsonc(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {};
   const errors: ParseError[] = [];
@@ -82,22 +117,7 @@ export function settings(
     const config = existsSync(path) ? parseToml(readText(path)) : {};
     link(source, profile, "auth.json");
     env.CODEX_HOME = profile;
-    const inherited = pick(config, [
-      "approval_policy",
-      "approvals_reviewer",
-      "model",
-      "model_provider",
-      "model_providers",
-      "model_context_window",
-      "model_reasoning_effort",
-      "model_auto_compact_token_limit",
-      "model_reasoning_summary",
-      "model_verbosity",
-      "service_tier",
-      "cli_auth_credentials_store",
-      "openai_base_url",
-      "chatgpt_base_url",
-    ]);
+    const inherited = pick(config, codexInherited);
     writePrivate(
       join(profile, "config.toml"),
       stringify({
@@ -125,6 +145,7 @@ export function settings(
         ),
       }),
     );
+    verifyCodexProfile(config, join(profile, "config.toml"));
     return;
   }
   if (driver === "pi") {

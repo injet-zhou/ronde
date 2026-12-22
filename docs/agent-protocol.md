@@ -44,6 +44,8 @@
 
 每次启动 Codex 时，Ronde 从运行用户的 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）逐项继承顶层的 `approval_policy` 和 `approvals_reviewer`。未设置的字段交给 Codex 处理。使用 `approval_policy = "on-request"` 和 `approvals_reviewer = "auto_review"` 时，Codex 可[自动审核](https://developers.openai.com/codex/agent-approvals-security#automatic-approval-reviews)超出阶段沙箱权限的请求，决定批准或拒绝。后台执行无法接收人工确认。个人配置中的 `sandbox_mode` 和 MCP 服务不会随之继承。
 
+启动前，Ronde 会重新解析写入隔离目录的 TOML，逐项核对允许继承的顶层配置，包括字段缺省、审批策略和审核器。遇到不一致时停止本次调用，错误信息仅指出字段名。个人配置值不写入任务快照或错误日志。
+
 Linux 上，Codex 需要在系统临时目录之外创建 `codex-linux-sandbox` 等辅助程序。Ronde 优先在当前用户私有的 `$XDG_RUNTIME_DIR` 下创建权限为 `0700` 的会话目录。不可用时尝试 `$XDG_CACHE_HOME`（默认 `~/.cache`），要求目录属于当前用户且组和其他用户不可写。会话退出后清理。若两处都不可用，请检查运行服务的用户、目录权限和 `TMPDIR`。MCP 通信仍使用独立的短路径。
 
 每次调用的工作目录都是任务 Worktree，维护阶段使用独立的临时 Worktree。只有实现和规则维护使用 `workspace-write`，其余阶段用 `read-only`。请求 JSON 从标准输入传入，结果按生成的 JSON Schema 输出至证据目录的 `answer.json`。标准输出保存 JSONL 事件。按 `turn.completed` 里的输入和输出 Token 求和，缓存命中和推理用量不再次相加。用量逐行读取，最终答复损坏时仍保留各轮已知数字。会话异常退出、缺少用量或有损坏的事件时，该次调用会计入 `missingUsage`，完整总数显示为未知。任务是否通过仍以命令退出状态、结构化答复和相应证据为准。

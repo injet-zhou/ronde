@@ -12,7 +12,7 @@ import { checksum, digest, writeJson } from "./files.ts";
 import type { AgentSnapshot } from "./execution.ts";
 import type { McpServer } from "./mcp-policy.ts";
 import type { SessionPolicy } from "./mcp-session.ts";
-import { createCodexSession, settings } from "./driver-settings.ts";
+import { createCodexSession, ProfileMismatch, settings } from "./driver-settings.ts";
 
 type Command = {
   command: readonly string[];
@@ -124,14 +124,17 @@ try {
       });
     });
   }
-} catch {
+} catch (cause) {
   error ||=
-    driver === "codex" && !codexSession
-      ? "无法创建 Codex 隔离目录，请检查系统临时目录之外的 XDG_RUNTIME_DIR 或用户缓存目录权限"
-      : tools
-        ? "MCP 初始化失败，请核对服务器、工具白名单、凭据和执行器配置"
-        : "无法初始化执行器，请检查本机模型配置";
+    cause instanceof ProfileMismatch
+      ? cause.message
+      : driver === "codex" && !codexSession
+        ? "无法创建 Codex 隔离目录，请检查系统临时目录之外的 XDG_RUNTIME_DIR 或用户缓存目录权限"
+        : tools
+          ? "MCP 初始化失败，请核对服务器、工具白名单、凭据和执行器配置"
+          : "无法初始化执行器，请检查本机模型配置";
 } finally {
+  if (process.connected) process.disconnect();
   clearTimeout(timer);
   if (force) clearTimeout(force);
   for (const fd of [input, stdout, stderr]) closeSync(fd);
