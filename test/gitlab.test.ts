@@ -1,9 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
-import { Effect } from "effect";
+import { Effect, Schema as S } from "effect";
 import { load, locate } from "../src/config.ts";
 import { validateRemote } from "../src/git.ts";
 import { diagnose } from "../src/doctor.ts";
+import { request } from "../src/gitlab-api.ts";
 import { gitlabIssues } from "../src/gitlab-issues.ts";
 import { gitlab } from "../src/gitlab.ts";
 import { ciVerdict, ciUrl, sameCiEvidence } from "../src/ci.ts";
@@ -172,6 +173,101 @@ test("focused GitLab reads exclude the backlog, verify sparse closing references
   assert.ok(!calls.includes("/issues"));
   assert.ok(!calls.includes("/merge_requests/999"));
   assert.equal(snapshot.issueErrors?.size, 0);
+});
+
+function transportError(code: string) {
+  return new TypeError("fetch failed " + token, {
+    cause: Object.assign(new Error(token), { code }),
+  });
+}
+
+test("GitLab retries only the interrupted links page under the original deadline", async (t) => {
+  const { p } = gitlabLab(t);
+  const tracked = newTask(p, { ...ticket(23), state: "open" });
+  const pages: string[] = [];
+  const signals = new Set<AbortSignal | undefined | null>();
+  routes(t, (path, query, opts) => {
+    if (path === "/issues/23") return Response.json(issue(23));
+    if (path === "/issues/7") return Response.json(issue(7));
+    if (path === "/issues/7/links") return Response.json([]);
+    assert.equal(path, "/issues/23/links");
+    const page = query.get("page")!;
+    pages.push(page);
+    if (page === "1")
+      return Response.json([{ ...issue(5), link_type: "blocks" }], {
+        headers: { "X-Next-Page": "2" },
+      });
+    signals.add(opts.signal);
+    if (pages.length === 2) throw transportError("UND_ERR_CONNECT_TIMEOUT");
+    if (pages.length === 3) throw transportError("EAI_AGAIN");
+    return Response.json([{ ...issue(7), link_type: "is_blocked_by" }]);
+  });
+  const result = await Effect.runPromise(gitlabIssues(p, [tracked], known(), true));
+  assert.deepEqual(pages, ["1", "2", "2", "2"]);
+  assert.equal(signals.size, 1);
+  assert.ok([...signals][0] instanceof AbortSignal);
+  assert.deepEqual(result.issues.get(23)?.dependencies, [7]);
+  assert.equal(result.issueErrors?.size, 0);
+});
+
+test("persistent GitLab timeouts withhold dependency evidence without exposing the cause", async (t) => {
+  const { p } = gitlabLab(t);
+  const tracked = newTask(p, { ...ticket(23), state: "open" });
+  const calls = routes(t, (path) => {
+    if (path === "/issues/23") return Response.json(issue(23));
+    throw transportError("UND_ERR_CONNECT_TIMEOUT");
+  });
+  const result = await Effect.runPromise(gitlabIssues(p, [tracked], known(), true));
+  const message = result.issueErrors?.get(23) ?? "";
+  assert.match(message, /依赖列表不完整.*连接超时.*UND_ERR_CONNECT_TIMEOUT.*3 次/);
+  assert.ok(!message.includes(token));
+  assert.deepEqual(result.issues.get(23)?.blockers, [message]);
+  assert.equal(calls.filter((path) => path === "/issues/23/links").length, 3);
+});
+
+test("the GitLab request deadline also cancels retry backoff", async (t) => {
+  const { p } = gitlabLab(t);
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, 120_000);
+    return deadline.signal;
+  });
+  const calls = routes(t, () => {
+    setImmediate(() => deadline.abort(new DOMException(token, "TimeoutError")));
+    throw transportError("UND_ERR_CONNECT_TIMEOUT");
+  });
+  await assert.rejects(Effect.runPromise(request(p, "/issues", S.Array(S.String))), (e: Error) => {
+    assert.match(e.message, /请求超时/);
+    assert.ok(!e.message.includes(token));
+    return true;
+  });
+  assert.deepEqual(calls, ["/issues"]);
+});
+
+test("GitLab never replays writes, unrecognized failures, HTTP errors or invalid responses", async (t) => {
+  const { p } = gitlabLab(t);
+  let code = "ECONNRESET";
+  const calls = routes(t, () => {
+    if (code === "invalid") return Response.json(token);
+    if (code === "403" || code === "429") return new Response(token, { status: Number(code) });
+    throw transportError(code);
+  });
+  const check = async (reason: RegExp, method?: "POST" | "PUT") => {
+    const before = calls.length;
+    const api = request(p, "/merge_requests", S.Array(S.String), method ? { method } : {});
+    await assert.rejects(Effect.runPromise(api), (e: Error) => {
+      assert.match(e.message, reason);
+      assert.ok(!e.message.includes(token));
+      return true;
+    });
+    assert.equal(calls.length - before, 1);
+  };
+  await check(/ECONNRESET/, "POST");
+  await check(/ECONNRESET/, "PUT");
+  for (code of ["CERT_HAS_EXPIRED", token]) await check(/TLS/);
+  for (code of ["403", "429"]) await check(/HTTP/);
+  code = "invalid";
+  await check(/响应格式异常/);
 });
 
 test("a lost GitLab create response recovers the same draft by branch and updates only managed evidence or the draft prefix", async (t) => {

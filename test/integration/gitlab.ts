@@ -17,11 +17,8 @@ test("self-managed GitLab from labelled issues through MR checks, withdrawal, me
   const f = lab(t, [], {}, entry);
   const original = f.git("--git-dir", f.remote, "rev-parse", "main");
   const tls = process.argv.includes("--tls");
-  const { token, project, instance, sshHost, calls, tip, pipeline, mrs } = await offlineGitlab(
-    t,
-    f,
-    tls,
-  );
+  const { token, project, instance, sshHost, calls, tip, pipeline, mrs, network } =
+    await offlineGitlab(t, f, tls);
   pipeline.status = "running";
   f.env.CI_JOB_TOKEN = "synthetic-job";
   const guard =
@@ -87,6 +84,22 @@ test("self-managed GitLab from labelled issues through MR checks, withdrawal, me
   assert.equal(start.status, "queued");
   assert.equal(blocked.status, "waiting");
   assert.match(blocked.message, /等待前置 MR 合入 main/);
+  // Break the actual HTTP response mid-page. An outage must preserve the
+  // previous blocker, and the next successful read must lift only the outage.
+  const linkReads = () => calls.filter((c) => c === "GET /issues/2/links").length;
+  const before = linkReads();
+  network.dropLinks = 3;
+  const [other, outage] = await cli("sync");
+  assert.equal(other.status, "queued");
+  assert.equal(outage.status, "waiting");
+  assert.deepEqual(outage.dependencies, [1]);
+  assert.match(outage.message, /依赖列表不完整.*3 次/);
+  assert.equal(linkReads() - before, 3);
+  network.dropLinks = 1;
+  const [, recovered] = await cli("sync");
+  assert.equal(linkReads() - before, 5);
+  assert.equal(recovered.message, blocked.message);
+  assert.deepEqual(recovered.dependencies, [1]);
   const [pending] = await cli("run");
   assert.equal(pending.status, "pending", pending.message);
   assert.equal(pending.pull.number, 41);

@@ -210,6 +210,8 @@ Ronde 直接调用 [REST API v4](https://docs.gitlab.com/api/rest/)，无需安�
 
 Ronde 分页读取带标签的开放 [Issue](https://docs.gitlab.com/api/issues/)，再查询已跟踪任务和未带标签的前置 Issue。同项目的 [is_blocked_by](https://docs.gitlab.com/api/issue_links/) 会加入依赖，`blocks` 是反方向，`relates_to` 只表示相关。正文可写 `Depends on: #7, group/sub/project#8`，也支持本站项目下的 `/-/issues/7` 和 `/-/work_items/7` 完整地址。跨项目依赖、冲突引用和不完整的依赖页会阻止相关任务派发。
 
+GitLab 读取遇到建连超时、临时域名解析失败或连接中断时，Ronde 只重试失败的 GET 请求，最多重试两次，共用原来 120 秒的时限。写请求、HTTP 错误、证书错误和响应格式错误不会触发这项重试。若仍提示「依赖列表不完整」，任务保留上次确认的依赖并等待同步。出现 `UND_ERR_CONNECT_TIMEOUT` 时，可在服务所在环境分别核对域名解析和建连耗时。连接阶段可能先于整次请求超时。
+
 仅关闭 Issue 不会解除依赖。未接管的前置项需要 `closed_by` 中有合入配置目标分支的 MR，已接管的任务则跟踪原 MR。Ronde 在同一项目创建带 `Draft:` 前缀的[合并请求](https://docs.gitlab.com/api/merge_requests/)。若创建后响应丢失，会按来源分支、项目和专属标记核对。多个候选、同名 fork 分支或标记不符时留给人工处理。发布与撤回使用[草稿标题](https://docs.gitlab.com/user/project/merge_requests/drafts/)，保留人工修改的标题内容和标记外备注。Ronde 不调用合并接口。
 
 #### 远端检查

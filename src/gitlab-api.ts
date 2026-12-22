@@ -1,4 +1,5 @@
 import { Effect, Schema as S } from "effect";
+import { setTimeout as wait } from "node:timers/promises";
 import type { Project } from "./config.ts";
 import { Problem, problem, transient } from "./errors.ts";
 import { digest } from "./files.ts";
@@ -10,6 +11,66 @@ type Options = {
   method?: "POST" | "PUT";
   body?: Record<string, unknown>;
 };
+
+// Only describe known transport failures. Raw fetch errors can contain
+// credentials, server addresses and other connection details.
+const networkErrors = new Map([
+  ["UND_ERR_CONNECT_TIMEOUT", "连接超时"],
+  ["ETIMEDOUT", "连接超时"],
+  ["EAI_AGAIN", "域名解析暂时失败"],
+  ["ECONNRESET", "连接被重置"],
+  ["EPIPE", "连接中断"],
+  ["UND_ERR_SOCKET", "连接中断"],
+  ["UND_ERR_HEADERS_TIMEOUT", "等待响应头超时"],
+  ["UND_ERR_BODY_TIMEOUT", "读取响应超时"],
+]);
+
+async function exchange(name: string, url: URL, init: RequestInit) {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    const status = response.status;
+    const message = name + " · HTTP " + status;
+    if (init.method === "GET" && (status === 408 || status === 429 || status >= 500))
+      throw transient(message);
+    if (status === 401 || status === 403)
+      throw problem(message + "，请核对 GITLAB_TOKEN 与项目权限");
+    if (status === 404) throw problem(message + "，资源缺失或无访问权限");
+    throw problem(message);
+  }
+  if (!response.body) throw problem(name + " · 未返回数据");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const part of response.body) {
+    bytes += part.byteLength;
+    if (bytes > 32 * 1024 * 1024) throw problem(name + " · 响应超过 32 MiB");
+    chunks.push(part);
+  }
+  return { body: Buffer.concat(chunks).toString("utf8"), headers: response.headers };
+}
+
+// Retry only the failed GET page, including interrupted body reads. A lost
+// write response must be reconciled by the MR workflow.
+async function transfer(name: string, url: URL, init: RequestInit & { signal: AbortSignal }) {
+  const { signal } = init;
+  for (let attempt = 1; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await exchange(name, url, init);
+    } catch (error) {
+      if (error instanceof Problem) throw error;
+      signal.throwIfAborted();
+      const cause = error instanceof Error ? (error.cause ?? error) : error;
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+      const reason = typeof code === "string" && networkErrors.get(code);
+      if (!reason) throw error;
+      const message = name + " · " + reason + "（" + code + "）";
+      if (init.method !== "GET") throw problem(message);
+      if (attempt === 3) throw transient(message + "，已尝试 " + attempt + " 次");
+      await wait(250 * attempt, undefined, { signal });
+    }
+  }
+}
 
 // Never send credentials to a redirect, a URL returned in a page header,
 // an agent, or a command line. Error bodies may contain sensitive data.
@@ -24,7 +85,7 @@ export function request<A>(p: Project, path: string, schema: S.Decoder<A>, optio
       const base = instance + "/api/v4/projects/" + encodeURIComponent(p.repo);
       const url = new URL(base + path);
       if (options.query) url.search = new URLSearchParams(options.query).toString();
-      const response = await fetch(url, {
+      const response = await transfer(name, url, {
         method,
         redirect: "manual",
         headers: {
@@ -35,29 +96,8 @@ export function request<A>(p: Project, path: string, schema: S.Decoder<A>, optio
         body: options.body ? JSON.stringify(options.body) : undefined,
         signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
       });
-      if (!response.ok) {
-        await response.body?.cancel();
-        const status = response.status;
-        const message = name + " · HTTP " + status;
-        if (method === "GET" && (status === 408 || status === 429 || status >= 500))
-          throw transient(message);
-        if (status === 401 || status === 403)
-          throw problem(message + "，请核对 GITLAB_TOKEN 与项目权限");
-        if (status === 404) throw problem(message + "，资源缺失或无访问权限");
-        throw problem(message);
-      }
-      if (!response.body) throw problem(name + " · 未返回数据");
-      const chunks: Uint8Array[] = [];
-      let bytes = 0;
-      for await (const part of response.body) {
-        bytes += part.byteLength;
-        if (bytes > 32 * 1024 * 1024) throw problem(name + " · 响应超过 32 MiB");
-        chunks.push(part);
-      }
       try {
-        const data = S.decodeUnknownSync(schema)(
-          JSON.parse(Buffer.concat(chunks).toString("utf8")),
-        );
+        const data = S.decodeUnknownSync(schema)(JSON.parse(response.body));
         return { data, headers: response.headers };
       } catch {
         throw problem(name + " · GitLab API 响应格式异常");
@@ -65,7 +105,12 @@ export function request<A>(p: Project, path: string, schema: S.Decoder<A>, optio
     },
     catch: (error) => {
       if (error instanceof Problem) return error;
-      const message = name + " · 请求失败，请核对网络、站点地址与 TLS 证书";
+      const timedOut =
+        error instanceof Error &&
+        (error.name === "TimeoutError" ||
+          (error.cause instanceof Error && error.cause.name === "TimeoutError"));
+      const message =
+        name + (timedOut ? " · 请求超时" : " · 请求失败，请核对网络、站点地址与 TLS 证书");
       return method === "GET" ? transient(message) : problem(message);
     },
   });

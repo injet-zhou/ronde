@@ -28,6 +28,7 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
   const api = "/internal/gitlab/api/v4/projects/" + encodeURIComponent(project);
   const mrs = new Map<number, MergeRequest>();
   const calls: string[] = [];
+  const network = { dropLinks: 0 };
   const errors: unknown[] = [];
   const pipeline = { status: "success", failedHead: undefined as string | undefined, rerun: false };
   const tip = (branch: string) => f.git("--git-dir", f.remote, "rev-parse", branch);
@@ -117,7 +118,16 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
         }
         if (/^\/issues\/[12]$/.test(path)) return send(issue(Number(path.at(-1))));
         if (path === "/issues/1/links" || path === "/issues/1/closed_by") return send([]);
-        if (path === "/issues/2/links") return send([{ ...issue(1), link_type: "is_blocked_by" }]);
+        if (path === "/issues/2/links") {
+          if (network.dropLinks > 0) {
+            network.dropLinks--;
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.write("[");
+            setImmediate(() => res.destroy());
+            return;
+          }
+          return send([{ ...issue(1), link_type: "is_blocked_by" }]);
+        }
         if (path === "/merge_requests") {
           const branch = params.get("source_branch");
           return send([...mrs.values()].filter((row) => row.source_branch === branch).map(remote));
@@ -195,5 +205,5 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
     ...(tls ? { NODE_EXTRA_CA_CERTS: cert } : {}),
   };
   Object.assign(f.env, env);
-  return { env, token, project, instance, sshHost, calls, tip, pipeline, mrs };
+  return { env, token, project, instance, sshHost, calls, tip, pipeline, mrs, network };
 }
