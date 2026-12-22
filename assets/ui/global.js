@@ -217,7 +217,7 @@ const explanations = {
   watch:
     "反复同步和执行，直至停止。关闭网页后仍会继续，可能调用模型和已授权的 MCP、推送和更新 PR 或 MR。",
   doctor: "检查各仓库的命令、配置与远端连接，不启动模型。",
-  stop: "停止派发新任务，等待当前阶段保存进度。其他服务或终端启动的任务会继续运行。",
+  stop: "停止所选仓库的批量调度，等待当前阶段保存进度。单独启动的任务和其他终端的任务继续运行。",
 };
 function mcpNotice(action) {
   if (!["run", "watch", "plan"].includes(action)) return "";
@@ -278,15 +278,18 @@ function repository(r) {
     doctor: "自检完成",
     watch: "调度结束",
   };
-  const label = job?.error
-    ? "操作失败"
-    : job
-      ? job.finished && !job.stopping
-        ? completed[job.action]
-        : jobLabel(job)
-      : c?.running
-        ? "运行中"
-        : "空闲";
+  const label =
+    r.taskJobs && !running
+      ? r.taskJobs + " 项单独操作"
+      : job?.error
+        ? "操作失败"
+        : job
+          ? job.finished && !job.stopping
+            ? completed[job.action]
+            : jobLabel(job)
+          : c?.running
+            ? "运行中"
+            : "空闲";
   const name = `<span class="repo-mark">${icon("repo", 17)}</span><span class="name"><b>${h(r.id)}</b>
     <small>${r.repo ? h(r.repo) + " · " + h(r.base) : "连接不可用"}</small></span>`;
   return `<div class="repo-row" data-repo="${r.id}">
@@ -461,7 +464,11 @@ async function refresh() {
     if (!document.hidden)
       timer = setTimeout(
         refresh,
-        pending ? 0 : data?.repositories.some((r) => r.job && !r.job.finished) ? 1200 : 4000,
+        pending
+          ? 0
+          : data?.repositories.some((r) => r.taskJobs || (r.job && !r.job.finished))
+            ? 1200
+            : 4000,
       );
     pending = false;
   }

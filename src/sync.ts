@@ -26,6 +26,7 @@ import {
 } from "./model.ts";
 import { RegisterChild } from "./process.ts";
 import { Store } from "./store.ts";
+import { DispatchControl } from "./worker-pool.ts";
 import { setExecution, changeText } from "./execution.ts";
 import { disabled, mcpText, setGrant } from "./mcp-policy.ts";
 
@@ -275,6 +276,8 @@ function withConfirmedMerges(
 }
 
 const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: TaskStart) {
+  const control = yield* DispatchControl;
+  const reserved = (n: number) => n !== start?.id && control?.issues.has(n);
   yield* attempt(p.assertConfig);
   yield* validateRemote(p);
   const forge = yield* Forge;
@@ -293,7 +296,7 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
   let rejected: Problem | undefined;
   yield* attempt(() => {
     for (const issue of snapshot.issues.values()) {
-      if (!eligible(p, issue) || revisions.has(issue.number)) continue;
+      if (!eligible(p, issue) || revisions.has(issue.number) || reserved(issue.number)) continue;
       if (start?.id === issue.number && start.revision !== undefined) continue;
       const options = issue.number === start?.id ? start : undefined;
       try {
@@ -309,7 +312,7 @@ const synchronize = Effect.fn("synchronize")(function* (p: Project, start?: Task
   });
   for (const [n, revision] of revisions) {
     yield* Effect.acquireUseRelease(
-      attempt(() => db.observe(n, revision)),
+      attempt(() => (reserved(n) ? undefined : db.observe(n, revision))),
       (t) =>
         t
           ? observe(p, t, snapshot, base, known.confirmed, checks.get(n))

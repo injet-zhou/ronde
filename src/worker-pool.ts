@@ -1,8 +1,14 @@
-import { Effect, Semaphore } from "effect";
+import { Context, Effect, Semaphore } from "effect";
 import type { Project } from "./config.ts";
 
 type Permit = { delayed: boolean; release: () => void };
 type Waiter = (granted: boolean) => void;
+
+// Each Web controller reserves explicitly requested Issues before the first
+// asynchronous poll. SQLite leases still arbitrate across processes.
+export const DispatchControl = Context.Reference<
+  { issues: ReadonlySet<number>; poll: Semaphore.Semaphore } | undefined
+>("ronde/DispatchControl", { defaultValue: () => undefined });
 
 // A process-wide limit on *claimed tasks*. Never occupy a SQLite lease while
 // waiting for capacity. A slow poll in one repo cannot delay another repo.
@@ -25,9 +31,14 @@ export class WorkerPool {
   }
   private drain() {
     while (this.used < this.limit && this.waiting.size) {
-      const iterator = this.waiting.keys();
-      const first = iterator.next().value!;
-      const project = first === this.last && this.waiting.size > 1 ? iterator.next().value! : first;
+      let project: Project | undefined;
+      for (const [candidate, line] of this.waiting) {
+        // Reserved slots include explicit requests still waiting in this line.
+        if (this.reserved.get(candidate)! - line.size >= candidate.maxWorkers) continue;
+        project = candidate;
+        if (candidate !== this.last) break;
+      }
+      if (!project) return;
       const line = this.waiting.get(project)!;
       const next = line.values().next().value!;
       line.delete(next);
@@ -39,12 +50,17 @@ export class WorkerPool {
     }
   }
 
-  acquire(project: Project, stop: AbortSignal) {
+  acquire(project: Project, stop: AbortSignal, waitForSlot = false) {
     return Effect.callback<Permit | undefined>((resume) => {
       const count = this.reserved.get(project) ?? 0;
       // A watch poll may overlap a previous dispatch. Bound both waiting
-      // fibers and running workers, including across overlapping polls.
-      if (stop.aborted || project.configChanged.aborted || count >= project.maxWorkers) {
+      // fibers and running workers. A distinct, explicit request waits
+      // for capacity instead of silently finishing without a dispatch.
+      if (
+        stop.aborted ||
+        project.configChanged.aborted ||
+        (!waitForSlot && count >= project.maxWorkers)
+      ) {
         resume(Effect.succeed(undefined));
         return;
       }
@@ -55,7 +71,7 @@ export class WorkerPool {
         else this.reserved.delete(project);
       };
       const line = this.waiting.get(project) ?? new Set<Waiter>();
-      const delayed = this.used >= this.limit;
+      const delayed = this.used >= this.limit || count >= project.maxWorkers;
       const signal = AbortSignal.any([stop, project.configChanged]);
       const cancel = () => {
         if (!line.delete(waiter)) return;

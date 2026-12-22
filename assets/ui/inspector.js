@@ -2,6 +2,8 @@ import {
   $,
   $$,
   app,
+  activeJob,
+  activeStep,
   byId,
   selected,
   tasks,
@@ -78,7 +80,13 @@ const go = (tab, text) =>
 const action = (key, text, name, cls = "secondary", more = "") =>
   `<button class="${cls}" data-do="${key}" ${more}>${name ? icon(name, 15) : ""}${h(text)}</button>`;
 const job = (key, text) =>
-  action("job", text, key === "sync" ? "refresh" : "play", "secondary", `data-job="${key}"`);
+  action(
+    key === "sync" ? "job" : "task-job",
+    text,
+    key === "sync" ? "refresh" : "play",
+    "secondary",
+    `data-job="${key}"`,
+  );
 const pending = (s, i) => (s?.questions?.length && i === undefined ? s.questions.length : 0);
 const prLink = (t) => (t.pr ? gitLink("pull", t.pr.number, pullLabel(t.pr.number)) : "");
 const title = (str, extra = "") => `<div class="spread"><h2>${h(str)}</h2>${extra}</div>`;
@@ -199,7 +207,15 @@ function downstream(t) {
   return rows.length > 3 ? more(label, rows.join("")) : sub(label, rows.join(""));
 }
 export function canDepend(t) {
-  return t && t.status !== "done" && !t.running && !t.pending && !t.recordedStatus && !t.proposal;
+  return (
+    t &&
+    t.status !== "done" &&
+    !t.running &&
+    !activeJob(t.id) &&
+    !t.pending &&
+    !t.recordedStatus &&
+    !t.proposal
+  );
 }
 export function canConfigureMcp(t) {
   return canDepend(t) && ["implement", "assess", "reframe", "sharpen"].includes(t.step);
@@ -237,7 +253,17 @@ function execution(t) {
         h("模型 " + (model ?? "由驱动选择") + "（" + sourceLabels[sources.model] + "）") +
         "<br>" +
         h("命令来自" + sourceLabels[sources.command]);
+  const warnings = t.preflight?.filter((row) => !row.ok || row.warning) ?? [];
   const current = meta(t.agentPreview.map((a) => [stages[a.stage], describe(a)]));
+  const preflight = warnings.length
+    ? alert(warnings.map((r) => stages[r.stage] + " · " + r.message).join("\n"))
+    : t.preflight
+      ? para(
+          app.project.verify
+            ? "当前服务已找到各阶段的执行程序。预检不调用模型。"
+            : "当前服务已找到所需执行程序。未配置验收 Skill，将跳过独立验收。",
+        )
+      : "";
   const history = t.agentRuns?.length
     ? meta(
         t.agentRuns.map(({ stage, version, repair, agent }) => [
@@ -250,8 +276,8 @@ function execution(t) {
     "执行配置与来源",
     sub(
       "当前配置",
-      current,
-      app.project.manage && t.canConfigureAgent
+      preflight + current,
+      app.project.manage && t.canConfigureAgent && !activeJob(t.id)
         ? action("agent", "修改执行配置", "controls", "link")
         : "",
     ) + sub("派发历史", history),
@@ -894,8 +920,15 @@ export function renderDetail() {
   const related = tasks()
     .filter((row) => row.dependencies.includes(current.id) || current.dependencies.includes(row.id))
     .map(sig);
+  const step = activeStep(current);
   const next = [
     view,
+    activeJob(current.id)?.id,
+    activeJob(current.id)?.stopping,
+    step?.run,
+    step?.terminating,
+    app.data.coverage?.find((row) => row.id === current.id)?.reported,
+    JSON.stringify(app.detail?.preflight),
     sig(app.detail),
     app.detail?.proposal?.problem,
     sig(current),

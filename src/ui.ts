@@ -114,7 +114,9 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
       global && !scoped && (path === "/api/jobs" || path === "/api/repositories") && options.manage;
     if (
       req.method === "POST" &&
-      (batch || (operations && (path === "/api/actions" || path === "/api/jobs")))
+      (batch ||
+        (operations &&
+          (path === "/api/actions" || path === "/api/jobs" || path === "/api/intake-preview")))
     ) {
       if (
         !key ||
@@ -130,6 +132,7 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
         if (scoped && connection) global!.assertMounted(scoped[1]!, connection);
         if (batch && path === "/api/repositories") json(global!.change(data, key));
         else if (batch) json(global!.launch(data, key), 202);
+        else if (path === "/api/intake-preview") json(operations!.preview(data));
         else if (path === "/api/jobs") json(operations!.launch(data), 202);
         else json(await operations!.change(data));
       } catch (error) {
@@ -165,13 +168,13 @@ export function startUi(port: number, single?: Project, options: UiOptions = {})
             json({ demo: true });
             return;
           }
-          const { state, job, etag } = connection.status();
+          const { state, job, jobs, etag } = connection.status();
           res.setHeader("ETag", etag);
           if (req.headers["if-none-match"] === etag) {
             res.writeHead(304).end();
             return;
           }
-          json({ ...state, instance, job, diagnosedAt: operations?.diagnostics()?.at });
+          json({ ...state, instance, job, jobs, diagnosedAt: operations?.diagnostics()?.at });
           return;
         }
         if (!project) {

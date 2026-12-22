@@ -672,6 +672,139 @@ test(
   },
 );
 
+test("task details launch only that Issue and the run menu still accepts another Issue", async (t) => {
+  const f = lab(t, [ticket(61), ticket(64)], { maxWorkers: 2, timeoutSeconds: 30 });
+  f.cli("sync");
+  f.setup(`
+    if(stage==="assess"){
+      const end=Date.now()+25000;
+      while(!existsSync(trace+".release"+issue.number)&&Date.now()<end)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);
+      reply({...assessment,draft:{...draft,questions:["Which page?"]}});
+    }
+  `);
+  const w = await workspace(t, f.repo);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  const errors = watchPage(page, w.origin);
+  const dialog = page.locator("#modal");
+  const active = async (n: number) => {
+    for (let i = 0; i < 120; i++) {
+      const s = await w.get("status");
+      if (s.job?.steps.length === n && s.jobs.filter((j: any) => !j.finished).length === n)
+        return s;
+      await pause(50);
+    }
+    assert.fail("unexpected number of active jobs");
+  };
+  try {
+    await page.goto(w.origin + "/#task/61");
+    await page.getByRole("button", { name: "执行此任务" }).click();
+    const start = { action: "run", id: 61, revision: (await w.get("tasks/61")).revision };
+    assert.match(await dialog.innerText(), /--issue 61 --revision/);
+    assert.equal((await w.post({ ...start, command: "bad" }, "jobs")).status, 409);
+    assert.equal((await w.post({ ...start, revision: start.revision - 1 }, "jobs")).status, 409);
+    await dialog.getByRole("button", { name: "确认执行此任务" }).click();
+    const first = (await active(1)).job;
+    assert.equal(first.issue, 61);
+    assert.equal((await w.post(start, "jobs")).status, 409);
+    assert.equal((await w.get("tasks/64")).running, false);
+    f.update([ticket(61), ticket(62), ticket(64)]);
+    await page.locator("[data-do=run-menu]").click();
+    await page.locator("[data-do=intake]").click();
+    await page.getByLabel("Issue 编号").fill("62");
+    await dialog.locator("[name=launch]").check();
+    await dialog.getByRole("button", { name: "确认领取并执行" }).click();
+    const both = await active(2);
+    const second = both.jobs.find((j: any) => j.issue === 62);
+    assert.equal(second.action, "run");
+    assert.equal((await w.get("tasks/64")).running, false);
+    await page.locator("#progress [data-do=job-details]").click();
+    await dialog.getByText("#62 · 执行任务", { exact: true }).waitFor();
+    await accessible(page);
+    await dialog.getByRole("button", { name: /停止派发 #61/ }).click();
+    await dialog.getByRole("button", { name: "确认停止" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    writeFileSync(f.trace + ".release61", "");
+    const remaining = await active(1);
+    assert.equal(remaining.job.id, second.id);
+    assert.equal(remaining.job.stopping, undefined);
+    assert.equal(remaining.job.steps[0].id, 62);
+    assert.equal((await w.post({ action: "stop", job: first.id }, "jobs")).status, 409);
+    assert.deepEqual(
+      f
+        .requests()
+        .map((r) => r.issue.number)
+        .sort(),
+      [61, 62],
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    for (const n of [61, 62, 64]) writeFileSync(f.trace + ".release" + n, "");
+    await active(0);
+  }
+});
+
+test("the step confirmation expires across dispatches and only the owning workbench can terminate", async (t) => {
+  const f = lab(t, [ticket(43)], { timeoutSeconds: 25 });
+  const release = join(f.root, "release");
+  f.setup(`
+    if(stage==="assess"){
+      while(!existsSync(${JSON.stringify(release)}))await new Promise(r=>setTimeout(r,50));
+    }
+    if(stage==="implement")await new Promise(r=>setTimeout(r,20000));
+  `);
+  const w = await workspace(t, f.repo);
+  const reader = await workspace(t, f.repo, false);
+  const other = await workspace(t, f.repo);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  const errors = watchPage(page, w.origin);
+  assert.equal((await w.post({ action: "run" }, "jobs")).status, 202);
+  const button = page.getByRole("button", { name: "强制终止当前步骤" });
+  const modal = page.locator("#modal");
+  const confirm = modal.getByRole("button", { name: "确认终止" });
+  try {
+    await page.goto(w.origin);
+    await button.click();
+    await modal.getByText("理解需求", { exact: true }).waitFor();
+    const { id, revision, run } = (await w.get("status")).job.steps[0];
+    const request = { action: "terminate", id, revision, run };
+    assert.equal((await reader.post(request)).status, 405);
+    assert.equal((await other.post(request)).status, 409);
+    assert.equal(
+      (await w.post(request, "actions", { "X-Ronde-Key": other.project.key })).status,
+      403,
+    );
+    assert.equal((await w.post({ ...request, command: "anything" })).status, 409);
+    await modal.getByRole("button", { name: "取消" }).click();
+    assert.equal((await w.get("tasks/43")).running, true);
+    await button.click();
+    writeFileSync(release, "");
+    await modal.locator(".stale").waitFor();
+    assert.ok(await confirm.isDisabled());
+    assert.equal((await w.post(request)).status, 409);
+    await page.keyboard.press("Escape");
+    await page.getByText("实现进行中").waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(w.origin + "/#task/43/1/stage");
+    await button.click();
+    await modal.getByText("实现", { exact: true }).waitFor();
+    await confirm.click();
+    await page.getByRole("button", { name: "修复后重试" }).waitFor();
+    const stopped = await w.get("tasks/43");
+    assert.equal(stopped.status, "incomplete");
+    assert.equal(stopped.running, false);
+    assert.match(stopped.message, /强制终止/);
+    assert.equal(await button.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    writeFileSync(release, "");
+  }
+});
+
 test("the reader keeps disclosures and position when updated, and read-only forms never post", async (t) => {
   const f = lab(t, [ticket(6, { title: "审查设置", body: "Text\n".repeat(100) })]);
   f.setup(visual);
@@ -899,4 +1032,175 @@ test("the execution editor saves a single layer, rejects command injection and s
     /team\/small（任务阶段）[\s\S]*派发历史[\s\S]*json（仓库默认）/,
   );
   assert.equal(await view.locator("[data-do=agent]").count(), 0);
+});
+
+test("intake previews provenance and saves one override with the MCP grant only for the selected Issue", async (t) => {
+  const f = lab(t, [ticket(72), ticket(73)], {
+    mcp: { servers: [{ name: "docs", command: ["not-launched"], tools: ["lookup"] }] },
+  });
+  const w = await workspace(t, f.repo);
+  const reader = await workspace(t, f.repo, false);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    locale: "zh-CN",
+    reducedMotion: "reduce",
+  });
+  const errors = watchPage(page, w.origin);
+  const body = {
+    id: 72,
+    execution: { stage: "implement", value: { driver: "pi", model: "team/small" } },
+  };
+  assert.equal((await reader.post(body, "intake-preview")).status, 405);
+  assert.equal((await w.post({ ...body, command: "whoami" }, "intake-preview")).status, 409);
+  assert.equal(
+    (
+      await w.post(
+        {
+          ...body,
+          execution: { value: { command: ["whoami"] } },
+          action: "sync",
+          create: true,
+          mcp: { mode: "off", servers: [] },
+        },
+        "jobs",
+      )
+    ).status,
+    409,
+  );
+  assert.equal((await w.post(body, "intake-preview", { "X-Ronde-Key": "bad" })).status, 403);
+  await page.goto(w.origin);
+  await page.locator("[data-do=run-menu]").click();
+  await page.locator("[data-do=intake]").click();
+  const modal = page.locator("#modal");
+  await modal.getByLabel("Issue 编号").fill("72");
+  await modal.getByLabel("配置层级").selectOption("implement");
+  await modal.getByRole("combobox", { name: "执行器", exact: true }).selectOption("pi");
+  await modal.getByLabel("模型选择").selectOption("custom");
+  await modal.getByLabel("模型标识").fill("team/small");
+  await modal.locator("#intake-preview summary").click();
+  assert.match(await modal.locator("#intake-preview").innerText(), /team\/small（任务阶段）/);
+  assert.deepEqual((await w.get("status")).tasks, []);
+  await modal.getByLabel("授权方式").selectOption("manual");
+  await modal.locator("[name=server]").check();
+  assert.equal(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  await accessible(page);
+  await modal.getByRole("button", { name: "确认领取", exact: true }).click();
+  await modal.waitFor({ state: "hidden" });
+  await page.locator(".task-node").first().waitFor();
+  const saved = await w.get("tasks/72");
+  assert.deepEqual(saved.execution.stages.implement, body.execution.value);
+  assert.deepEqual(saved.mcp.servers, ["docs"]);
+  assert.equal((await w.get("tasks/73")).execution, undefined);
+  assert.equal(f.requests().length, 0);
+  assert.deepEqual(errors, []);
+
+  const readonly = await browser.newPage();
+  await readonly.goto(reader.origin);
+  await readonly.locator("[data-do=run-menu]").click();
+  await readonly.locator("[data-do=intake]").click();
+  const form = readonly.locator("#modal");
+  await form.getByLabel("Issue 编号").fill("85");
+  await form.getByRole("combobox", { name: "执行器", exact: true }).selectOption("codex");
+  await form.getByLabel("模型选择").selectOption("default");
+  await form.getByRole("button", { name: "生成命令" }).click();
+  assert.match(
+    await form.locator(".generated").innerText(),
+    /sync --issue 85 --new --mcp off --agent 'codex' --driver-default/,
+  );
+});
+
+test("manual review shows the exact checkout and report and refuses an unchanged retry", async (t) => {
+  const f = lab(t, [ticket(74)], { checks: green, maxRepairs: 0 });
+  enableVerify(f);
+  f.setup(
+    worker +
+      review
+        .replace('status:"passed"', 'status:"failed"')
+        .replace(
+          "findings:[]",
+          'findings:[{steps:"README.md:2 - inspect",actual:"bad item",expected:"fixed item"}]',
+        ),
+  );
+  const [blocked] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(blocked.status, "manual", blocked.message);
+  const w = await workspace(t, f.repo);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  await page.goto(w.origin + "/#task/74");
+  const panel = page.locator("#detail-body");
+  await panel.getByText("人工接手", { exact: true }).waitFor();
+  const text = await panel.innerText();
+  assert.ok(text.includes(blocked.worktree));
+  assert.ok(text.includes(join(blocked.review.dir, "report.json")));
+  assert.match(text, /README\.md:2/);
+  const dialog = page.locator("#modal");
+  await panel.getByRole("button", { name: "修复后重试" }).click();
+  await dialog.locator("input[type=checkbox]").check();
+  await dialog.locator("button[type=submit]").click();
+  await dialog.getByText(/未检测到新的修复提交/).waitFor();
+  assert.equal((await w.get("tasks/74")).revision, blocked.revision);
+  writeFileSync(join(blocked.worktree, "README.md"), "initial\nitem 74 fixed\n");
+  f.git("-C", blocked.worktree, "commit", "-qam", "correct item");
+  await dialog.locator("button[type=submit]").click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await w.get("tasks/74")).status, "queued");
+  f.setup(review + verification);
+  await w.job("run");
+  const final = await w.get("tasks/74");
+  assert.equal(final.status, "ready", final.message);
+  assert.equal(final.checks.head, final.head);
+  assert.notEqual(final.head, blocked.head);
+  assert.ok((await w.get("tasks/74/audit")).ok);
+});
+
+test("maintenance before checks shows live requirement counts, remaining time and the next step", async (t) => {
+  const f = lab(t, [ticket(75)], { checks: green, stageTimeoutSeconds: { maintain: 35 } });
+  enableVerify(f);
+  f.setup(
+    worker.replace("gaps:[]", "gaps:[],needsRuleUpdate:true") +
+      `
+    if(stage==="maintain"){
+      console.error("RONDE_COVERAGE A1 A1 F999");
+      const end=Date.now()+25000;
+      while(!existsSync(trace+".release") && Date.now()<end)
+        await new Promise(r=>setTimeout(r,40));
+    }` +
+      maintenance +
+      review +
+      verification,
+  );
+  const w = await workspace(t, f.repo);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  const errors = watchPage(page, w.origin);
+  const job = w.job("run");
+  try {
+    await page.goto(w.origin);
+    const panel = page.locator("#detail-body");
+    await panel.getByText(/执行器自报已核对 1 \/ 3/).waitFor();
+    assert.match(await panel.innerText(), /维护完成后运行仓库检查/);
+    assert.equal(await panel.locator(".selected-stage h2").innerText(), "仓库检查");
+    const clock = panel.locator("[data-remaining]");
+    const prior = await clock.innerText();
+    assert.match(prior, /^00:\d\d$/);
+    await page.waitForFunction(
+      '(v) => document.querySelector("[data-remaining]")?.textContent !== v',
+      prior,
+    );
+    assert.equal((await w.get("tasks/75")).checks, undefined);
+    await accessible(page);
+  } finally {
+    writeFileSync(f.trace + ".release", "");
+    await job;
+  }
+  const final = await w.get("tasks/75");
+  assert.equal(final.checks.status, "passed");
+  assert.equal(final.status, "ready", final.message);
+  assert.equal(final.maintenance.afterReview, false);
+  assert.deepEqual(errors, []);
 });

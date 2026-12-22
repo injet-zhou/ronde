@@ -1727,6 +1727,16 @@ details[open] > summary > .i-down {
   }
 }
 
+.job-entry {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.job-entry .spread {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .job-tasks {
   display: grid;
   gap: var(--space-1);

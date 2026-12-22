@@ -2,6 +2,7 @@ import {
   $,
   $$,
   app,
+  activeStep,
   byId,
   selected,
   tasks,
@@ -13,6 +14,9 @@ import {
   stateBadge,
   loader,
   jobNames,
+  jobName,
+  jobs,
+  activeJob,
   pullLabel,
   stageNames,
   bot,
@@ -86,9 +90,11 @@ function menuContent(which) {
   if (which === "task-menu") {
     const t = app.detail;
     return (
-      (t && !t.running ? menuItem("record", "clock", "记录用时与复盘") : "") +
+      (t && !t.running && !activeJob(t.id) ? menuItem("record", "clock", "记录用时与复盘") : "") +
       (canDepend(t) ? menuItem("depend", "branch", "调整前置依赖") : "") +
-      (p.manage && t?.canConfigureAgent ? menuItem("agent", "controls", "修改执行配置") : "") +
+      (p.manage && t?.canConfigureAgent && !activeJob(t.id)
+        ? menuItem("agent", "controls", "修改执行配置")
+        : "") +
       (canConfigureMcp(t) ? menuItem("mcp", "controls", "配置 Worker MCP") : "") +
       menuItem("audit", "verify", "核对留存证据") +
       "<hr>" +
@@ -98,37 +104,56 @@ function menuContent(which) {
   }
   return (
     `<h3>${p.manage ? "运行操作" : "只读模式 · 复制命令"}</h3>` +
-    menuItem("intake", "plus", "按编号领取 Issue", "", false, "首次领取时设置 Worker MCP") +
     menuItem(
-      "job",
-      "refresh",
-      jobNames.sync,
-      'data-job="sync"',
+      "intake",
+      "plus",
+      "按编号领取 Issue",
+      "",
       false,
-      "更新 Issue、依赖和 " + pullLabel(),
+      "首次领取时设置执行器、模型和 Worker MCP",
     ) +
-    menuItem("job", "sheet", jobNames.plan, 'data-job="plan"', false, "生成任务说明与候选方案") +
-    menuItem("job", "play", jobNames.run, 'data-job="run"', false, "同步并执行可运行的任务") +
-    menuItem(
-      "job",
-      "activity",
-      jobNames.watch,
-      'data-job="watch"',
-      false,
-      "每 " + p.pollSeconds + " 秒同步一次",
-    ) +
-    "<hr>" +
     (app.data?.job
       ? menuItem(
           "job-details",
           "history",
-          "最近一次执行",
+          "执行记录",
           "",
           false,
-          jobNames[app.data.job.action] + " · " + stamp(app.data.job.started, "short"),
+          jobActive()
+            ? jobs().filter((j) => !j.finished).length + " 项操作进行中"
+            : jobName(app.data.job) + " · " + stamp(app.data.job.started, "short"),
         )
       : "") +
-    menuItem("job", "tests", "环境自检", 'data-job="doctor"') +
+    "<hr>" +
+    (activeJob()
+      ? ""
+      : menuItem(
+          "job",
+          "refresh",
+          jobNames.sync,
+          'data-job="sync"',
+          false,
+          "更新 Issue、依赖和 " + pullLabel(),
+        ) +
+        menuItem(
+          "job",
+          "sheet",
+          jobNames.plan,
+          'data-job="plan"',
+          false,
+          "生成任务说明与候选方案",
+        ) +
+        menuItem("job", "play", jobNames.run, 'data-job="run"', false, "同步并执行可运行的任务") +
+        menuItem(
+          "job",
+          "activity",
+          jobNames.watch,
+          'data-job="watch"',
+          false,
+          "每 " + p.pollSeconds + " 秒同步一次",
+        ) +
+        menuItem("job", "tests", "环境自检", 'data-job="doctor"')) +
+    "<hr>" +
     menuItem("terminal", "terminal", "常用命令") +
     menuItem("project", "repo", "仓库设置")
   );
@@ -478,7 +503,7 @@ export function dialogAction(action, el, hooks) {
       jobDetails();
       return;
     case "stop":
-      stopJob();
+      stopJob(el.dataset.id);
       return;
     case "slide-prev":
       movePreview(-1);
@@ -508,6 +533,9 @@ export function dialogAction(action, el, hooks) {
     return;
   }
   switch (action) {
+    case "task-job":
+      jobForm(el.dataset.job, t);
+      return;
     case "preview":
     case "compare":
       preview(
@@ -528,6 +556,9 @@ export function dialogAction(action, el, hooks) {
       return;
     case "agent":
       if (app.project.manage && t.canConfigureAgent) agentForm(t);
+      return;
+    case "terminate":
+      terminateStep(t);
       return;
     case "mcp":
       if (canConfigureMcp(t)) mcpForm(t);
@@ -588,7 +619,7 @@ export async function dialogSubmit(form, submitter, hooks) {
         job
           ? body.action === "stop"
             ? "正在等待当前操作收尾"
-            : "已启动" + jobNames[body.action]
+            : "已提交" + jobName(result)
           : (ctx.success ?? "已保存"),
       );
       if (job) app.paused = false;
@@ -613,7 +644,7 @@ export function updateDialog() {
   if (!modal.open || !context) return;
   if (context.mode === "job-status") renderJobStatus();
   if (context.mode === "diagnosing") {
-    const j = app.data?.job;
+    const j = jobs().find((j) => j.id === context.job);
     if (app.error) show("环境自检", note(app.error, "attention"));
     else if (j?.id === context.job && j.finished) {
       if (j.error) show("检查失败", note(j.error, "error"));
@@ -630,12 +661,21 @@ export function updateDialog() {
   let stale = !!app.error || !!app.replaced;
   if (context.t) {
     const current = tasks().find((t) => t.id === context.t.id);
-    stale ||= !current || current.revision !== context.t.revision || current.running;
-  } else if (context.mode === "job") {
+    if (context.targetRun) {
+      const step = activeStep(current);
+      stale ||= !step || step.run !== context.targetRun || step.terminating;
+      el.textContent = "当前步骤已变化或暂时无法终止，请刷新后核对。";
+    } else
+      stale ||=
+        !current ||
+        current.revision !== context.t.revision ||
+        current.running ||
+        !!activeJob(current.id);
+  } else if (context.mode === "job" && !context.intake) {
     const stopping = context.targetJob;
     stale ||= stopping
-      ? !jobActive() || app.data.job.id !== stopping || app.data.job.stopping
-      : !!jobActive();
+      ? !jobs().some((j) => j.id === stopping && !j.finished && !j.stopping)
+      : !!activeJob();
     el.textContent = app.error || "调度状态已变化，请返回工作台核对当前执行。";
   }
   el.hidden = !stale;
@@ -662,7 +702,23 @@ function buildCommand(a) {
   if (a.mcp) {
     const { mode, servers } = a.mcp;
     const setting = mode === "off" ? "off" : (mode === "auto" ? "auto:" : "") + servers.join(",");
-    if (a.create) return head + " --issue " + a.id + " --new --mcp " + setting;
+    if (a.create) {
+      const { stage, value } = a.execution ?? {};
+      return (
+        head +
+        " --issue " +
+        a.id +
+        " --new --mcp " +
+        setting +
+        (stage ? " --stage " + quote(stage) : "") +
+        (value?.driver ? " --agent " + quote(value.driver) : "") +
+        (value?.model === null
+          ? " --driver-default"
+          : value?.model
+            ? " --model " + quote(value.model)
+            : "")
+      );
+    }
     return (
       (a.action === "run" ? head + " --issue " + a.id + " --mcp " : head + " " + a.id + " ") +
       setting +
@@ -670,7 +726,8 @@ function buildCommand(a) {
       a.revision
     );
   }
-  if (Object.hasOwn(jobTail, a.action)) return cli(jobTail[a.action]);
+  if (Object.hasOwn(jobTail, a.action))
+    return cli(jobTail[a.action] + (a.id ? " --issue " + a.id + " --revision " + a.revision : ""));
   const base = head + " " + a.id;
   const v = a.version ? " --version " + a.version : "";
   const r = a.revision ? " --revision " + a.revision : "";
@@ -791,6 +848,8 @@ function form(title, fields, options) {
     mode,
     draft,
     targetJob: options.targetJob,
+    intake: options.intake,
+    targetRun: options.targetRun,
     size,
     values: (data) => {
       const result = values(data);
@@ -819,68 +878,130 @@ function text(data, name) {
   if (!value) throw Error("请先填写内容。");
   return value;
 }
-function agentForm(t) {
+function agentFields(t) {
   const p = app.project;
-  const stages = t.agentPreview
-    .map(({ stage }) => `<option value="${h(stage)}">${h(p.stages[stage])}</option>`)
+  const stages = (p.agentStages ?? t.agentPreview.map((row) => row.stage))
+    .map((stage) => `<option value="${h(stage)}">${h(p.stages[stage])}</option>`)
     .join("");
   const drivers = p.drivers.map((d) => `<option value="${h(d)}">${h(d)}</option>`).join("");
-  form(
-    "修改执行配置",
-    `
+  return `<div class="form-pair">
     <label class="form-field"><span>配置层级</span>
       <select name="stage"><option value="">任务默认</option>${stages}</select></label>
     <label class="form-field"><span>执行器</span>
-      <select name="driver"><option value="">继承</option>${drivers}</select></label>
+      <select name="driver"><option value="">继承</option>${drivers}</select></label></div>
     <label class="form-field"><span>模型选择</span>
-      <select name="mode">
+      <select name="modelMode">
         <option value="inherit">继承</option><option value="default">使用驱动默认</option>
         <option value="custom">指定模型</option>
       </select></label>
-    <label class="form-field" id="model-setting"><span>模型标识</span><input name="model"></label>
-    <p class="hint">两项都选继承会清除该层配置。切换执行器时不继承原驱动的模型。JSON 只使用仓库配置的命令。</p>` +
-      note("保存只影响以后派发的会话，已有结果和证据会保留。"),
+    <label class="form-field" id="model-setting"><span>模型标识</span><input name="model" autocomplete="off"></label>
+    <p class="hint">切换执行器时不继承原驱动的模型。JSON 只使用仓库配置的命令。</p>`;
+}
+
+function agentChange(data) {
+  const stage = data.get("stage");
+  const driver = data.get("driver");
+  const mode = data.get("modelMode");
+  const value = {};
+  if (driver) value.driver = driver;
+  if (mode === "custom") value.model = text(data, "model");
+  if (mode === "default") value.model = null;
+  return { ...(stage ? { stage } : {}), value: Object.keys(value).length ? value : null };
+}
+
+function bindAgent(t) {
+  const editor = $("form", modal);
+  const fields = editor.elements;
+  const showModel = () => {
+    fields.model.required = fields.modelMode.value === "custom";
+    byId("model-setting").hidden = !fields.model.required;
+  };
+  fields.modelMode.addEventListener("change", showModel);
+  if (t) {
+    const select = () => {
+      const stage = fields.stage.value;
+      const saved = stage ? t.execution?.stages?.[stage] : t.execution?.default;
+      fields.driver.value = saved?.driver ?? "";
+      fields.modelMode.value =
+        saved?.model === null ? "default" : saved?.model ? "custom" : "inherit";
+      fields.model.value = saved?.model ?? "";
+      showModel();
+    };
+    fields.stage.addEventListener("change", select);
+    select();
+    return;
+  }
+  showModel();
+  if (!app.project.manage) return;
+  const out = $("#intake-preview", editor);
+  let timer, request;
+  let expanded = false;
+  editor.addEventListener("input", ({ target }) => {
+    if (!["issue", "stage", "driver", "modelMode", "model"].includes(target.name)) return;
+    clearTimeout(timer);
+    request?.abort();
+    const id = Number(fields.issue.value);
+    expanded = $("details", out)?.open ?? expanded;
+    out.replaceChildren();
+    if (!Number.isSafeInteger(id) || id <= 0 || !fields.issue.validity.valid) return;
+    if (fields.modelMode.value === "custom" && !fields.model.value.trim()) return;
+    const execution = agentChange(new FormData(editor));
+    const current = (request = new AbortController());
+    timer = setTimeout(async () => {
+      if (!editor.isConnected || !modal.open) return;
+      try {
+        const result = await api(
+          "intake-preview",
+          { id, execution: execution.value ? execution : undefined },
+          AbortSignal.any([current.signal, AbortSignal.timeout(8000)]),
+        );
+        if (current.signal.aborted) return;
+        const { stages, sourceLabels } = app.project;
+        const warnings = result.preflight.filter((r) => !r.ok || r.warning);
+        const rows = result.agentPreview
+          .map(({ stage, driver, model, sources }) =>
+            pair(
+              stages[stage],
+              driver +
+                "（" +
+                sourceLabels[sources.driver] +
+                "） · " +
+                (model ?? "驱动选择") +
+                "（" +
+                sourceLabels[sources.model] +
+                "） · 命令来自" +
+                sourceLabels[sources.command],
+            ),
+          )
+          .join("");
+        out.innerHTML =
+          warnings.map((r) => note(stages[r.stage] + " · " + r.message, "attention")).join("") +
+          `<details class="disclosure" ${expanded ? "open" : ""}><summary>各阶段执行配置与来源 · ${warnings.length ? "预检有提醒" : "预检通过"}</summary>${app.project.verify ? "" : note("未配置验收 Skill，将跳过独立验收。")}<dl class="meta">${rows}</dl></details>`;
+      } catch (error) {
+        if (!current.signal.aborted) out.textContent = error.message;
+      }
+    }, 180);
+  });
+}
+
+function agentForm(t) {
+  form(
+    "修改执行配置",
+    agentFields(t) +
+      note("两项都选继承会清除该层配置。保存只影响以后派发的会话，已有结果和证据会保留。"),
     {
       t,
       submit: "保存配置",
       success: "已更新执行配置",
-      values(data) {
-        const stage = data.get("stage");
-        const driver = data.get("driver");
-        const mode = data.get("mode");
-        const value = {};
-        if (driver) value.driver = driver;
-        if (mode === "custom") value.model = text(data, "model");
-        if (mode === "default") value.model = null;
-        return {
-          ...withTask(t, "agent"),
-          execution: {
-            ...(stage ? { stage } : {}),
-            value: Object.keys(value).length ? value : null,
-          },
-        };
-      },
+      values: (data) => ({ ...withTask(t, "agent"), execution: agentChange(data) }),
     },
   );
-  const fields = $("form", modal).elements;
-  const showModel = () => {
-    fields.model.required = fields.mode.value === "custom";
-    byId("model-setting").hidden = !fields.model.required;
-  };
-  const select = () => {
-    const stage = fields.stage.value;
-    const saved = stage ? t.execution?.stages?.[stage] : t.execution?.default;
-    fields.driver.value = saved?.driver ?? "";
-    fields.mode.value = saved?.model === null ? "default" : saved?.model ? "custom" : "inherit";
-    fields.model.value = saved?.model ?? "";
-    showModel();
-  };
-  fields.stage.addEventListener("change", select);
-  fields.mode.addEventListener("change", showModel);
-  select();
+  bindAgent(t);
 }
 function mcpForm(t) {
   const creating = !t;
+  // Static assets can update while an older controller finishes live work.
+  const configure = creating && !!app.project.agentStages;
   const available = app.project.mcp;
   const canAuto = available.some((s) => s.allowAuto) && !t?.worker && !t?.feedback;
   const saved = t?.mcp ?? { mode: "off", servers: [] };
@@ -893,13 +1014,18 @@ function mcpForm(t) {
     </label>`,
     )
     .join("");
-  const launch = (creating || t.status === "queued") && !jobActive();
+  const launch = creating || (t.status === "queued" && !activeJob(t.id));
   const submit = creating ? "确认领取" : "确认保存";
   form(
     creating ? "按编号领取 Issue" : "配置 Worker MCP",
     (creating
       ? `<label class="form-field"><span>Issue 编号</span><input name="issue" inputmode="numeric" required pattern="[1-9][0-9]*" placeholder="例如 42"></label>
-    <p class="hint">仅限尚未领取且带有 ${h(app.project.label)} 标签的 Issue。将同步整个仓库，以下授权仅适用于该编号。</p>`
+    <p class="hint">仅限尚未领取且带有 ${h(app.project.label)} 标签的 Issue。将同步整个仓库，以下配置仅适用于该编号。</p>` +
+        (configure ? agentFields() : "") +
+        (configure && app.project.manage
+          ? '<div id="intake-preview" class="hint" aria-live="polite"></div>'
+          : "") +
+        "<h3>Worker MCP</h3>"
       : "") +
       `<label class="form-field"><span>授权方式</span>
        <select name="mode" aria-label="授权方式">
@@ -926,6 +1052,7 @@ function mcpForm(t) {
     {
       t,
       mode: creating ? "job" : "change",
+      intake: creating,
       submit,
       success: "已更新 MCP 授权",
       values: (data) => {
@@ -937,7 +1064,9 @@ function mcpForm(t) {
           if (!Number.isSafeInteger(id) || id < 1) throw Error("请输入有效的 Issue 编号。");
           if (tasks().some((t) => t.id === id))
             throw Error("该 Issue 已领取，请打开已有任务核对授权。");
+          const execution = agentChange(data);
           return {
+            ...(execution.value ? { execution } : {}),
             action: data.has("launch") ? "run" : "sync",
             id,
             create: true,
@@ -948,6 +1077,7 @@ function mcpForm(t) {
       },
     },
   );
+  if (configure) bindAgent();
   const mode = $("[name=mode]", modal);
   mode.value = saved.mode === "auto" && !canAuto ? "off" : saved.mode;
   const update = () => {
@@ -1171,21 +1301,28 @@ function trialForm(id) {
   });
 }
 
-function jobForm(key) {
-  if (jobActive()) {
+function jobForm(key, t) {
+  if (activeJob(t?.id)) {
     jobDetails();
     return;
   }
   const p = app.project;
-  const info =
-    key === "watch"
+  const info = t
+    ? key === "plan"
+      ? "同步仓库，仅规划这项任务。生成任务说明后停止。"
+      : "同步仓库，仅执行这项任务。沿用已保存的执行器和 MCP 授权，可能提交、推送和更新" +
+        pullLabel() +
+        "。执行槽位已满时将排队。"
+    : key === "watch"
       ? "立即同步并派发可执行的任务，之后每隔 " +
         p.pollSeconds +
         " 秒继续同步。关闭浏览器后仍会运行，可在工作台或启动服务的终端中停止。"
       : jobInfo[key];
   if (!info) return;
+  const body = t ? withTask(t, key) : { action: key };
+  const name = t && key === "run" ? "执行此任务" : jobNames[key];
   form(
-    jobNames[key],
+    name,
     `<div class="project-heading">${icon("repo", 19)}<b>${h(p.repo)}</b><span class="mono muted">${h(p.base)}</span></div>
     <p class="prose">${h(info)}</p>` +
       note(
@@ -1200,18 +1337,12 @@ function jobForm(key) {
                 " 始终需要人工合并。",
         p.example ? "waiting" : "attention",
       ) +
-      (p.manage ? command(cli(jobTail[key])) : ""),
-    { mode: "job", submit: "确认" + jobNames[key], values: () => ({ action: key }) },
+      (p.manage ? command(buildCommand(body)) : ""),
+    { t, mode: "job", submit: "确认" + name, values: () => body },
   );
 }
 function jobDetails() {
-  const job = app.data?.job;
-  if (!job) return;
-  if (job.action === "doctor" && job.finished && !job.error) {
-    showDiagnostics();
-    return;
-  }
-  show("本次执行", '<div class="job-details"></div>', { mode: "job-status", job: job.id });
+  show("执行记录", '<div class="job-details"></div>', { mode: "job-status" });
   renderJobStatus();
 }
 function jobTasks() {
@@ -1233,21 +1364,8 @@ function jobTasks() {
       .join("")}
       <small>优先显示运行中的任务，其余按最近更新时间排列。包含其他终端的任务。</small></section>`;
 }
-function renderJobStatus() {
-  const j = app.data?.job;
-  const el = $(".job-details", modal);
-  if (!j || !el) return;
-  if (context.job !== j.id) {
-    show(
-      "本次执行已结束",
-      note("当前服务已经开始了另一轮执行。") + secondary("job-details", "查看最新执行", "history"),
-    );
-    return;
-  }
-  if (j.action === "doctor" && j.finished && !j.error) {
-    showDiagnostics();
-    return;
-  }
+function jobEntry(j) {
+  const task = j.issue && tasks().find((t) => t.id === j.issue);
   const status = j.error
     ? "执行失败"
     : j.finished
@@ -1256,14 +1374,29 @@ function renderJobStatus() {
         : "本轮已完成"
       : j.stopping
         ? "正在等待当前操作保存"
-        : "执行中";
-  const content = `<div class="spread"><b>${h(jobNames[j.action])}</b><span class="badge ${j.error ? "error" : j.finished ? "done" : "running"}">${icon(j.error ? "alert" : j.finished ? "done" : "running", 14)}${status}</span></div>
-    <dl class="meta">${pair("开始时间", stamp(j.started))}${j.finished ? pair("结束时间", stamp(j.finished)) + pair("用时", duration(j.started, j.finished)) : `<div><dt>已运行</dt><dd>${elapsed(j.started)}</dd></div>`}</dl>
+        : j.issue && !task?.running
+          ? "同步或排队中"
+          : "执行中";
+  return `<section class="job-entry"><div class="spread"><b>${h(jobName(j))}</b><span class="badge ${j.error ? "error" : j.finished ? "done" : "running"}">${icon(j.error ? "alert" : j.finished ? "done" : "running", 14)}${status}</span></div>
+    <div class="spread"><small class="muted">${stamp(j.started, "second")} 开始 · ${j.finished ? duration(j.started, j.finished) : elapsed(j.started)}</small>
+    <div class="row">
+    ${task ? `<button class="link" data-do="inspect-job-task" data-id="${j.issue}">查看任务</button>` : ""}
+    ${j.action === "doctor" && j.finished === app.data.diagnosedAt && !j.error ? secondary("diagnostics", "查看结果") : ""}
+    ${!j.finished && j.action !== "sync" && j.action !== "doctor" && !j.stopping ? secondary("stop", "停止派发", "stop", `data-id="${h(j.id)}" aria-label="停止派发 ${h(jobName(j))}"`) : ""}
+    </div></div>
     ${j.warning ? note("最近一次调度异常 · " + j.warning, "attention") : ""}
     ${j.error ? note(j.error, "error") : ""}
-    ${jobTasks()}
-    ${!j.finished && j.action !== "sync" && j.action !== "doctor" && !j.stopping ? secondary("stop", "停止派发", "stop") : ""}
-    ${!j.finished && j.action === "watch" ? note("停止派发只影响这个工作台启动的调度。关闭标签页后调度仍会继续。") : ""}`;
+    </section>`;
+}
+function renderJobStatus() {
+  const el = $(".job-details", modal);
+  if (!el) return;
+  const active = jobs().filter((j) => !j.finished);
+  const recent = jobs().filter((j) => j.finished);
+  const content =
+    active.map(jobEntry).join("") +
+    jobTasks() +
+    (recent.length ? "<h3>最近结束</h3>" + recent.map(jobEntry).join("") : "");
   if (content !== el._content) {
     const target = el.contains(document.activeElement) ? document.activeElement.dataset : null;
     el.innerHTML = content;
@@ -1275,11 +1408,39 @@ function renderJobStatus() {
     refreshElapsed(el);
   }
 }
-function stopJob() {
-  const id = context.job;
+function terminateStep(t) {
+  const step = activeStep(t);
+  if (!step || step.terminating || !t.pending) return;
+  const operation = t.pending.checkName || t.phase;
   form(
-    "停止派发",
-    note("当前操作会先完成并保存，之后停止本轮派发。其他终端中的执行不受影响。", "attention"),
+    "强制终止当前步骤",
+    `<dl class="meta">${pair("当前步骤", operation)}${pair("派发时间", stamp(t.pending.dispatchedAt, "second"))}</dl>` +
+      note(
+        "仅终止此步骤，其他任务继续运行。已写入的文件和日志会保留，已发出的外部请求无法撤回。请检查现场后再重试。",
+        "attention",
+      ),
+    {
+      t,
+      targetRun: step.run,
+      danger: true,
+      submit: "确认终止",
+      success: "正在终止 #" + t.id + " 的当前步骤",
+      values: () => ({ ...withTask(t, "terminate"), run: step.run }),
+    },
+  );
+}
+function stopJob(id) {
+  const job = jobs().find((j) => j.id === id && !j.finished);
+  if (!job) return;
+  form(
+    "停止派发 · " + jobName(job),
+    note(
+      (job.issue
+        ? "仅停止本次针对 #" + job.issue + " 的派发，其他操作继续。"
+        : "仅停止这轮仓库调度，单独启动的任务继续。") +
+        "当前步骤会先完成并保存。队列中的任务仍可由后续调度执行。",
+      "attention",
+    ),
     {
       mode: "job",
       targetJob: id,

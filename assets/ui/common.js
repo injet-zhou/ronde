@@ -70,9 +70,19 @@ export const jobNames = {
   watch: "持续调度",
   doctor: "环境自检",
 };
-export const jobActive = () => app.data?.job && !app.data.job.finished;
+export const jobs = () => app.data?.jobs ?? (app.data?.job ? [app.data.job] : []);
+export const jobActive = () => jobs().some((j) => !j.finished);
+export const activeJob = (issue) => jobs().find((j) => !j.finished && j.issue === issue);
+export const jobName = (j) =>
+  j.issue
+    ? "#" + j.issue + " · " + { sync: "领取 Issue", run: "执行任务", plan: "仅做规划" }[j.action]
+    : jobNames[j.action];
+export const activeStep = (t) =>
+  app.project.manage && t?.running && !t.recovery
+    ? app.data.job?.steps?.find((s) => s.id === t.id && s.revision === t.revision)
+    : undefined;
 export const jobLabel = (job) =>
-  job.stopping ? (job.finished ? "已停止" : "正在收尾") : jobNames[job.action];
+  job.stopping ? (job.finished ? "已停止" : "正在收尾") : jobName(job);
 export const sig = (t) => (t ? [t.id, t.revision, t.status, t.running, t.recovery].join(".") : "");
 export const isCurrent = () =>
   app.detail &&
@@ -149,6 +159,7 @@ export function tone(t) {
   return "waiting";
 }
 export const toneIcon = {
+  skipped: "next",
   running: "running",
   attention: "attention",
   done: "done",

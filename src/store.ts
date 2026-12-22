@@ -416,7 +416,12 @@ class Ledger {
         : undefined;
     });
   }
-  claimNext(queue: Set<number>, planOnly: boolean, expectedRevision?: number) {
+  claimNext(
+    queue: Set<number>,
+    planOnly: boolean,
+    expectedRevision?: number,
+    reserved?: ReadonlySet<number>,
+  ) {
     const claimed = this.transaction(() => {
       const active = this.active();
       if (expectedRevision !== undefined) {
@@ -428,7 +433,7 @@ class Ledger {
       if ([...active.values()].filter((v) => v.kind === "worker").length >= this.project.maxWorkers)
         return;
       for (const n of queue) {
-        if (active.has(n)) continue;
+        if (active.has(n) || reserved?.has(n)) continue;
         queue.delete(n);
         const task = this.get(n);
         if (

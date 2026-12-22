@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { Cause, Effect, Exit, Layer, Schema as S } from "effect";
+import { Cause, Effect, Exit, Layer, Schema as S, Semaphore } from "effect";
 import type { Project } from "./config.ts";
 import { attempt, problem, messageOf } from "./errors.ts";
 import { Forge } from "./forge.ts";
-import { diagnose } from "./doctor.ts";
+import { diagnose, taskDiagnostics } from "./doctor.ts";
+import { newTask } from "./model.ts";
 import { depend } from "./sync.ts";
 import { retry, run, watch, pollRepository } from "./engine.ts";
 import { decideRules } from "./maintenance.ts";
@@ -11,8 +12,9 @@ import { answer, choose, revise } from "./planning.ts";
 import { record, minutes } from "./metrics.ts";
 import { safe } from "./presentation.ts";
 import { Store, readLedger } from "./store.ts";
-import type { WorkerPool } from "./worker-pool.ts";
-import { executionChange } from "./execution.ts";
+import { StepControl, StepRegistry } from "./step-control.ts";
+import { DispatchControl, WorkerPool } from "./worker-pool.ts";
+import { executionChange, previewAgents, setExecution } from "./execution.ts";
 import { authorize, mcpRequest, setGrant } from "./mcp-policy.ts";
 
 // This is an operator API, not a command line. No command strings,
@@ -54,14 +56,21 @@ const actions = S.Union([
   }),
 ]);
 
+const taskRequest = S.Union([
+  actions,
+  S.Struct({ action: S.Literal("terminate"), ...task, run: input }),
+]);
+
+const intake = S.Struct({ id: positive, execution: S.optionalKey(executionChange) });
 const jobRequest = S.Union([
   S.Struct({
     action: S.Literals(["sync", "run"]),
-    id: positive,
+    ...intake.fields,
     create: S.Literal(true),
     mcp: mcpRequest,
   }),
   S.Struct({ action: S.Literal("run"), ...task, mcp: mcpRequest }),
+  S.Struct({ action: S.Literals(["run", "plan"]), ...task }),
   S.Struct({ action: S.Literals(["sync", "plan", "run", "watch", "doctor"]) }),
   S.Struct({ action: S.Literal("stop"), job: input }),
 ]);
@@ -134,8 +143,14 @@ type Job = {
 
 // Only track jobs launched by this UI instance. An existing CLI worker
 // owns its own Stop signal and is visible through the usual task leases.
-export function controller(p: Project, slots?: WorkerPool) {
-  let job: Job | undefined;
+export function controller(p: Project, slots = new WorkerPool(p.maxWorkers)) {
+  const steps = new StepRegistry();
+  const running = new Map<string, { job: Job; stop: AbortController }>();
+  const issues = new Set<number>();
+  const control = { issues, poll: Semaphore.makeUnsafe(1) };
+  const recent: Job[] = [];
+  const jobs = () => [...Array.from(running.values(), ({ job }) => job), ...recent];
+  const repositoryJob = () => jobs().find((j) => j.issue === undefined);
   let diagnostics:
     | {
         id: string;
@@ -143,45 +158,60 @@ export function controller(p: Project, slots?: WorkerPool) {
         results: Array<{ name: string; ok: boolean; warning?: true; message: string }>;
       }
     | undefined;
-  let stop: AbortController | undefined;
   let closed = false;
   const writing = new Set<number>();
-  const provide = () => Effect.provide(Layer.merge(Store.layer(p), Forge.layer(p)));
+  // No remote sync or persistence during preview. Ingest will apply the same
+  // validation against the actual Issue inside its transaction.
+  const candidate = ({ id, execution }: typeof intake.Type) => {
+    const task = newTask(p, {
+      number: id,
+      title: "",
+      body: "",
+      state: "open",
+      labels: [],
+      dependencies: [],
+    });
+    if (execution) setExecution(p, task, execution);
+    return task;
+  };
+  const provide = () =>
+    Effect.provide(
+      Layer.mergeAll(Store.layer(p), Forge.layer(p), Layer.succeed(DispatchControl, control)),
+    );
   const shutdown = () => {
     closed = true;
-    stop?.abort();
+    for (const { stop } of running.values()) stop.abort();
   };
   const check = (data: unknown) => {
     const a = parse(jobRequest, data);
     if (closed) throw problem("仓库已断开，请重新加载网页。");
     if (a.action === "stop") {
-      if (
-        !job ||
-        job.finished ||
-        job.id !== a.job ||
-        job.action === "sync" ||
-        job.action === "doctor"
-      )
+      const job = running.get(a.job)?.job;
+      if (!job || job.stopping || job.action === "sync" || job.action === "doctor")
         throw problem("该轮执行已结束或无法停止。");
     } else {
-      if (job && !job.finished) throw problem("已有一轮操作在执行，请稍后再试。");
       p.assertConfig();
-      if ("mcp" in a) {
+      if ("id" in a) {
+        if (issues.has(a.id) || writing.has(a.id))
+          throw problem("该任务已有操作在执行，请稍后再试。");
         const t = readLedger(p, (db) => db?.view(a.id));
-        const grant = authorize(p, a.mcp);
+        const grant = "mcp" in a ? authorize(p, a.mcp) : undefined;
         if ("create" in a) {
           if (t) throw problem("该 Issue 已领取，请打开已有任务核对授权。");
+          if (a.execution) candidate(a);
         } else {
           if (
             !t ||
             t.revision !== a.revision ||
             t.running ||
             t.status !== "queued" ||
-            writing.has(a.id)
+            (a.action === "plan" && !["assess", "reframe", "sharpen"].includes(t.phase))
           )
             throw problem("任务已变化或当前不能执行，请刷新后重新核对。");
-          setGrant(t, grant);
+          if (grant) setGrant(t, grant);
         }
+      } else if (Array.from(running.values()).some(({ job }) => job.issue === undefined)) {
+        throw problem("已有一轮仓库操作在执行，请稍后再试。");
       }
     }
     return a;
@@ -189,15 +219,30 @@ export function controller(p: Project, slots?: WorkerPool) {
   return {
     shutdown,
     check,
-    current: () => job,
+    preview(data: unknown) {
+      p.assertConfig();
+      const task = candidate(parse(intake, data));
+      return { agentPreview: previewAgents(p, task), preflight: taskDiagnostics(p, task).results };
+    },
+    jobs,
+    repositoryJob,
+    taskCount: () => issues.size,
+    current: () => {
+      const job = jobs()[0];
+      return job && { ...job, steps: steps.snapshot() };
+    },
     diagnostics: () => diagnostics,
     async change(data: unknown) {
-      const a = parse(actions, data);
+      const a = parse(taskRequest, data);
       if (closed || writing.has(a.id)) throw problem("操作正在进行，请稍后刷新。");
       const t = readLedger(p, (db) => db?.view(a.id));
       if (!t || t.revision !== a.revision || ("version" in a && a.version !== t.version))
         throw problem("任务已变更，请刷新后重新核对再提交。");
-      if (t.running) throw problem("任务正在运行，请等待当前阶段结束。");
+      if (a.action === "terminate") {
+        await steps.terminate(t, a.run);
+        return { ok: true };
+      }
+      if (t.running || issues.has(a.id)) throw problem("任务正在运行，请等待当前阶段结束。");
       if (a.action === "depend" && (a.id === a.on || t.proposal || t.pending || t.recordedStatus))
         throw problem("当前无法调整这个依赖，请先核对任务状态。");
       writing.add(a.id);
@@ -212,16 +257,19 @@ export function controller(p: Project, slots?: WorkerPool) {
     launch(data: unknown) {
       const a = check(data);
       if (a.action === "stop") {
-        job!.stopping = true;
-        stop?.abort();
-        return job!;
+        const { job, stop } = running.get(a.job)!;
+        job.stopping = true;
+        stop.abort();
+        return job;
       }
       const start =
-        "mcp" in a
+        "id" in a
           ? {
               id: a.id,
-              ...("create" in a ? { create: true } : { revision: a.revision }),
-              mcp: authorize(p, a.mcp),
+              ...("create" in a
+                ? { create: true, execution: a.execution }
+                : { revision: a.revision }),
+              mcp: "mcp" in a ? authorize(p, a.mcp) : undefined,
             }
           : undefined;
       const active: Job = {
@@ -230,7 +278,8 @@ export function controller(p: Project, slots?: WorkerPool) {
         issue: start?.id,
         started: new Date().toISOString(),
       };
-      const signal = (stop = new AbortController()).signal;
+      const stop = new AbortController();
+      const { signal } = stop;
       const action =
         a.action === "doctor"
           ? Effect.map(diagnose(p), (report) => {
@@ -269,13 +318,17 @@ export function controller(p: Project, slots?: WorkerPool) {
                     ),
                   )
                 : run(p, a.action === "plan", signal, slots, start)
-            ).pipe(provide());
-      job = active;
+            ).pipe(Effect.provideService(StepControl, steps), provide());
+      if (start) issues.add(start.id);
+      running.set(active.id, { job: active, stop });
       void Effect.runPromiseExit(action).then((result) => {
         if (Exit.isFailure(result))
           active.error = safe(messageOf(Cause.squash(result.cause))).slice(0, 1600);
-        active.finished = new Date().toISOString();
-        stop = undefined;
+        active.finished = diagnostics?.id === active.id ? diagnostics.at : new Date().toISOString();
+        running.delete(active.id);
+        if (start) issues.delete(start.id);
+        recent.unshift(active);
+        if (recent.length > 10) recent.pop();
       });
       return active;
     },

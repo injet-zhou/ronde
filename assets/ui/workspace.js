@@ -20,7 +20,8 @@ import {
   sig,
   jobActive,
   jobLabel,
-  jobNames,
+  jobName,
+  jobs,
   pullLabel,
   stageNames,
   tabNames,
@@ -95,17 +96,16 @@ function renderProject() {
   el.innerHTML = `${icon("repo", 16)}<span class="repo-name">${name}</span>${p.example ? '<span class="repo-tag">示例</span>' : ""}${icon("down", 14)}`;
 }
 
-let lastClosedJob = "";
+let closedJobs;
 function renderStatus() {
   const p = app.project,
     d = app.data;
   const job = d?.job;
   const stale = app.error;
-  const busy = jobActive();
+  const running = jobs().filter((j) => !j.finished);
+  const busy = running.length > 0;
   const actions = byId("actions");
-  const run = busy
-    ? `<button class="job-button" data-do="job-details">${icon("running", 15)}${h(jobLabel(job))}</button>`
-    : `<button class="primary" data-do="run-menu" aria-haspopup="true">${icon("play", 14)}${p?.manage ? "运行" : "运行命令"}${icon("down", 14)}</button>`;
+  const run = `<button class="primary" data-do="run-menu" aria-haspopup="true">${icon(busy ? "running" : "play", 14)}${p?.manage ? "运行" : "运行命令"}${icon("down", 14)}</button>`;
   const quick = p
     ? '<button class="plain palette-launch" data-do="palette" title="快速跳转" aria-keyshortcuts="Control+k Meta+k">' +
       icon("search", 15) +
@@ -145,13 +145,15 @@ function renderStatus() {
   const showJob =
     job && (busy || job.error || job.warning || Date.now() - Date.parse(job.finished) < 90000);
   const jobText = busy
-    ? jobLabel(job)
+    ? running.length > 1
+      ? running.length + " 项操作中"
+      : jobLabel(job)
     : job?.error
       ? "执行失败"
       : job?.stopping
         ? "已停止"
         : job
-          ? jobNames[job.action] + "完成"
+          ? jobName(job) + "完成"
           : "";
   fill(
     byId("progress"),
@@ -174,10 +176,15 @@ function renderStatus() {
   $(".local-time", preferences).title = "本地队列" + when;
   if (activePreference && !preferences.contains(document.activeElement))
     $(`[data-do="${activePreference}"]`, preferences)?.focus({ preventScroll: true });
-  if (job?.finished && lastClosedJob !== job.id) {
-    if (lastClosedJob !== "" || Date.now() - Date.parse(job.finished) < 8000)
-      toast(jobText + (job.error ? "，点击底部查看原因" : ""), job.error ? "error" : "ok");
-    lastClosedJob = job.id;
+  const completed = jobs().filter((j) => j.finished);
+  const fresh = completed.filter((j) =>
+    closedJobs ? !closedJobs.has(j.id) : Date.now() - Date.parse(j.finished) < 8000,
+  );
+  closedJobs = new Set(completed.map((j) => j.id));
+  const last = fresh.find((j) => j.error) ?? fresh[0];
+  if (last) {
+    const result = last.error ? "失败，请查看执行记录" : last.stopping ? "已停止" : "完成";
+    toast(jobName(last) + result, last.error ? "error" : "ok");
   }
 }
 

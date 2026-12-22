@@ -29,12 +29,13 @@ export function mount(project: Project, manage?: boolean, slots?: WorkerPool) {
     status() {
       const state = read();
       const job = operations?.current();
-      const signature = JSON.stringify([state.generation, state.health, state.coverage, job]);
+      const jobs = operations?.jobs();
+      const signature = JSON.stringify([state.generation, state.health, state.coverage, job, jobs]);
       if (signature !== previous) {
         previous = signature;
         etag = '"' + randomUUID() + '"';
       }
-      return { state, job, etag };
+      return { state, job, jobs, etag };
     },
   };
 }
@@ -133,7 +134,8 @@ function statuses(mounts: Map<string, Connection>) {
       base: p?.base,
       forge: p?.forge,
       maxWorkers: p?.maxWorkers,
-      job: connection?.operations?.current(),
+      job: connection?.operations?.repositoryJob(),
+      taskJobs: connection?.operations?.taskCount(),
       error,
       report,
     };
@@ -354,6 +356,8 @@ export function hub(file: Registry, manage: boolean, maxWorkers = 10, discover?:
         const ops = mounts.get(id)?.connection?.operations;
         if (!ops || seen.has(id)) throw problem("仓库不存在、不可用或重复选择。");
         seen.add(id);
+        if ("job" in body && ops.repositoryJob()?.id !== body.job)
+          throw problem("该仓库调度已结束，请刷新后重试。");
         ops.check(body);
         return { id, ops, body };
       });

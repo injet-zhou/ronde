@@ -340,6 +340,57 @@ for (const engine of process.argv.includes("--all") ? [chromium, firefox, webkit
     },
   );
 }
+test("repository controls cannot stop a task job or replace its live step while the global pool is full", async (t) => {
+  const f = lab(t, [ticket(51), ticket(52)], { maxWorkers: 2 });
+  const file = join(f.root, "registry.json");
+  f.cli("repos", "add", "site", "--registry", file);
+  f.cli("sync");
+  f.setup(`
+    const end=Date.now()+15000;
+    while(!existsSync(trace+".release")&&Date.now()<end)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);
+  `);
+  const w = await serve(t, file);
+  const overview = await w.get();
+  const project = await w.get("repos/site/project");
+  const state = () => w.get("repos/site/status");
+  const submit = (body: object) => w.post(overview.key, "jobs", body);
+  const stop = (job: string) => submit({ action: "stop", jobs: [{ id: "site", job }] });
+  const target = await w.post(project.key, "repos/site/jobs", {
+    action: "plan",
+    id: 51,
+    revision: (await w.get("repos/site/tasks/51")).revision,
+  });
+  assert.equal(target.status, 202);
+  const issue = (await target.json()) as { id: string };
+  try {
+    for (let n = 0; n < 100 && !f.requests().length; n++) await pause(50);
+    assert.equal(f.requests().length, 1);
+    const first = await state();
+    assert.equal((await w.get()).repositories[0].taskJobs, 1);
+    assert.equal((await stop(issue.id)).status, 409);
+    assert.equal((await submit({ action: "plan", repositories: ["site"] })).status, 202);
+    const batch = (await w.get()).repositories[0].job;
+    assert.notEqual(batch.id, issue.id);
+    const combined = await state();
+    assert.equal(combined.jobs.filter((j: any) => !j.finished).length, 2);
+    assert.deepEqual(combined.job.steps, first.job.steps);
+    assert.equal((await stop(batch.id)).status, 202);
+    for (let n = 0; n < 100 && !(await w.get()).repositories[0].job.finished; n++) await pause(50);
+    assert.equal((await w.get()).repositories[0].job.stopping, true);
+    assert.equal((await w.get("repos/site/tasks/51")).running, true);
+  } finally {
+    writeFileSync(f.trace + ".release", "");
+    for (let n = 0; n < 100 && (await state()).jobs.some((j: any) => !j.finished); n++)
+      await pause(50);
+  }
+  assert.equal((await w.get()).active, 0);
+  assert.deepEqual(
+    f.requests().map((r) => r.issue.number),
+    [51],
+  );
+});
+
 test("global polling reuses an unchanged snapshot and re-registration revokes stale keys even before the next poll", async (t) => {
   const a = lab(t, [ticket(12, { title: "archive" })]);
   const b = lab(t, [ticket(12, { title: "current" })]);

@@ -29,7 +29,7 @@ import { Store } from "./store.ts";
 import { RegisterChild } from "./process.ts";
 import { fresh, refreshClaim, sync } from "./sync.ts";
 import { checks, implement } from "./work.ts";
-import type { WorkerPool } from "./worker-pool.ts";
+import { DispatchControl, type WorkerPool } from "./worker-pool.ts";
 
 const advance = Effect.fn("advance")(function* (
   p: Project,
@@ -144,9 +144,13 @@ const dispatch = Effect.fn("dispatch")(function* (
   stop: AbortSignal,
   slots?: WorkerPool,
   start?: TaskStart,
+  polling = false,
 ) {
   const db = yield* Store;
+  const control = yield* DispatchControl;
   const queue = yield* attempt(() => (start ? new Set([start.id]) : db.queued(planOnly)));
+  const reserved = start ? undefined : control?.issues;
+  reserved?.forEach((id) => queue.delete(id));
   const worker = Effect.gen(function* () {
     let delayed = false;
     while (queue.size && !stop.aborted && !p.configChanged.aborted) {
@@ -156,7 +160,7 @@ const dispatch = Effect.fn("dispatch")(function* (
         attempt(() =>
           stop.aborted || p.configChanged.aborted
             ? undefined
-            : db.claimNext(queue, planOnly, start ? observed.get(start.id) : undefined),
+            : db.claimNext(queue, planOnly, start ? observed.get(start.id) : undefined, reserved),
         ),
         (t) =>
           t
@@ -186,7 +190,7 @@ const dispatch = Effect.fn("dispatch")(function* (
       );
       const claimed = yield* slots
         ? Effect.acquireUseRelease(
-            slots.acquire(p, stop),
+            slots.acquire(p, stop, !!control && !polling),
             (permit) => {
               if (!permit) return Effect.succeed(false);
               delayed ||= permit.delayed;
@@ -195,7 +199,13 @@ const dispatch = Effect.fn("dispatch")(function* (
             (permit) => Effect.sync(() => permit?.release()),
           )
         : claim;
-      if (!claimed) return;
+      if (!claimed) {
+        // Other processes also count towards SQLite's repository limit.
+        // Leave both the global permit and the task lease free while waiting.
+        if (!control || !start || !queue.size || stop.aborted || p.configChanged.aborted) return;
+        if ((yield* attempt(() => db.get(start.id)))?.status !== "queued") return;
+        yield* Effect.sleep(500);
+      }
       delayed = true;
     }
   });
@@ -264,12 +274,17 @@ export function pollRepository(
   start?: TaskStart,
 ) {
   if (!slots) return sync(p, start);
-  return slots.polls.withPermits(1)(
-    Effect.gen(function* () {
-      if (stop.aborted) return;
-      return yield* sync(p, start);
-    }),
-  );
+  return Effect.gen(function* () {
+    const control = yield* DispatchControl;
+    const poll = slots.polls.withPermits(1)(
+      Effect.gen(function* () {
+        if (stop.aborted) return;
+        return yield* sync(p, start);
+      }),
+    );
+    // Serialize only repository refreshes, never a worker's lifetime.
+    return yield* control ? control.poll.withPermits(1)(poll) : poll;
+  });
 }
 
 export const run = Effect.fn("run")(function* (
@@ -332,7 +347,7 @@ export const watch = Effect.fn("watch")(function* (
       onPoll?.();
       yield* FiberSet.run(
         pool,
-        dispatch(p, poll, planOnly, stop, slots).pipe(
+        dispatch(p, poll, planOnly, stop, slots, undefined, true).pipe(
           Effect.matchEffect({
             onSuccess: () => display,
             onFailure: (error) => Effect.sync(() => onError(error.message)),
