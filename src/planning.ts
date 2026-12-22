@@ -8,7 +8,20 @@ import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean } from "./git.ts";
 import type { Task } from "./model.ts";
-import { reframeSchema, sharpenSchema, type Brief, type Proposal } from "./protocol.ts";
+import {
+  reframeSchema,
+  sharpenSchema,
+  type Brief,
+  type Proposal,
+  type Question,
+} from "./protocol.ts";
+import {
+  answerQuestions,
+  mergeQuestions,
+  priorQuestions,
+  questionPrompt,
+  questionState,
+} from "./questions.ts";
 import { explicitCriteria } from "./dependencies.ts";
 import { skill } from "./skills.ts";
 import { validateSamples } from "./samples.ts";
@@ -78,14 +91,17 @@ function carryChoice(previous: Brief | undefined, design: Brief["design"]) {
   return matched === -1 ? undefined : { index: matched + 1, label: selected.label };
 }
 
-function finishPlan(p: Project, t: Task, proposal?: Proposal, previous?: Brief) {
+function finishPlan(
+  p: Project,
+  t: Task,
+  catalog: readonly Question[],
+  previous?: Brief,
+  proposal?: Proposal,
+) {
   const assessment = t.assessment!;
   const draft = proposal?.draft ?? assessment.draft;
   const answers = previous?.answers.slice() ?? [];
-  const answered = new Set(answers.flatMap((a) => a.questions));
-  const questions = [
-    ...new Set([...assessment.draft.questions, ...(previous?.questions ?? []), ...draft.questions]),
-  ].filter((q) => !answered.has(q));
+  const questionCatalog = proposal ? mergeQuestions(catalog, proposal.draft.questions) : catalog;
   if (t.directionRequest && previous?.design) {
     if (!proposal || proposal.page !== previous.design.page || !proposal.directions.length)
       throw problem("请按调整意见提供同一页面的新候选样例");
@@ -120,7 +136,7 @@ function finishPlan(p: Project, t: Task, proposal?: Proposal, previous?: Brief) 
   t.version++;
   t.spec = {
     ...draft,
-    questions,
+    ...questionState(questionCatalog),
     original: t.original,
     issue: t.issue,
     checklists: {
@@ -156,16 +172,18 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
   const previous =
     prior?.issue.title === t.issue.title && prior.issue.body === t.issue.body ? prior : undefined;
   const context = decided(previous);
+  let catalog = priorQuestions(previous);
   if (!stop.aborted && t.phase === "assess") {
     const grant = t.mcp;
     const options =
       grant?.mode === "auto"
         ? yield* attempt(() => approvedServers(p, grant).map(publicServer))
         : undefined;
-    const { result } = yield* assess(p, t, { ...context, mcpOptions: options });
+    const { result } = yield* assess(p, t, { ...context, mcpOptions: options }, catalog);
     yield* clean(t, t.head);
     yield* validateSources(t, result.sources);
     const { mcp, ...assessment } = result;
+    catalog = yield* attempt(() => mergeQuestions(catalog, assessment.draft.questions));
     if (grant?.mode === "auto") {
       if (!mcp) return yield* problem("缺少协调 Agent 的 MCP 决策");
       yield* attempt(() => approvedServers(p, grant, mcp));
@@ -174,8 +192,12 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
     t.assessment = assessment;
     if (!result.goalClear) t.phase = "reframe";
     else if (!result.changeClear || t.directionRequest) t.phase = "sharpen";
-    else yield* attempt(() => finishPlan(p, t, undefined, previous));
+    else yield* attempt(() => finishPlan(p, t, catalog, previous));
     yield* attempt(() => db.save(t, "已分析需求" + (mcp ? " · " + mcpText(t.mcp) : "")));
+  } else if (t.assessment && (!t.directionRequest || t.directionRequest.reassess)) {
+    // A resumed plan needs the same IDs. A direction-only revision already
+    // contains the assessed questions in its previous immutable brief.
+    catalog = yield* attempt(() => mergeQuestions(catalog, t.assessment!.draft.questions));
   }
   if (!stop.aborted && t.phase === "reframe") {
     if ((!t.pending && !(yield* fresh(p, t))) || stop.aborted) return;
@@ -204,11 +226,13 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
     if (request && request.version !== previous?.version)
       return yield* problem("页面调整所依据的说明已变更，请重新核对");
     const revision = request && { reason: request.reason, previous };
+    const agent = yield* sessionAgent(p, t, "sharpen");
+    const questions = questionPrompt(t, catalog, agent.driver === "json");
     const { result } = yield* ask(
       p,
       t,
-      yield* sessionAgent(p, t, "sharpen"),
-      sharpenSchema,
+      agent,
+      sharpenSchema(questions.draft),
       "Apply the supplied sharpen skill. Read only. " +
         "Keep the existing scope and behavior. Put the refined task and testable criteria in draft. " +
         "Compare the actual user path to the proposed change. Put unresolved product choices in questions. " +
@@ -216,9 +240,11 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
         "directions of that same page with identical content and viewport, xmlns and matching positive viewBoxes. " +
         "Escape XML, use local shapes and text only, without script, animation, HTML or external links. " +
         "Use an empty directions array when there is no visual decision. " +
-        "Honor prior answers and any previousDecisions.selected. For a revision, incorporate the user's reason and return a fresh set of 2-4 alternatives for the same page. Keep existing material questions unless answered.",
+        "Honor prior answers and any previousDecisions.selected. For a revision, incorporate the user's reason and return a fresh set of 2-4 alternatives for the same page." +
+        (questions.instructions || " Keep existing material questions unless answered."),
       {
         ...(revision ? {} : context),
+        ...questions.context,
         skill: yield* skill(t, "sharpen"),
         assessment: t.assessment,
         problem: t.reframed,
@@ -227,7 +253,7 @@ export const plan = Effect.fn("plan")(function* (p: Project, t: Task, stop: Abor
     );
     yield* clean(t, t.head);
     yield* attempt(() => {
-      finishPlan(p, t, result, previous);
+      finishPlan(p, t, catalog, previous, result);
       db.save(t, "已生成任务说明");
     });
   }
@@ -280,15 +306,11 @@ export const answer = Effect.fn("answer")(function* (
           " 个待确认问题。请按顺序逐项填写答复，或用 --question 序号 单独确认一项。",
       );
     if (inputs.some((input) => !input.trim())) throw problem("每项答复都需要填写内容");
-    const answers = [
-      ...t.spec.answers,
-      ...inputs.map((answer, i) => ({
-        questions: [pending[selected ?? i]!],
-        answer: answer.trim(),
-      })),
-    ];
-    const questions = selected === undefined ? [] : pending.filter((_, i) => i !== selected);
-    t.spec = { ...t.spec, version: ++t.version, questions, answers };
+    t.spec = {
+      ...t.spec,
+      ...answerQuestions(t.spec, selected, inputs),
+      version: ++t.version,
+    };
     if (t.spec.design?.directions.length && !t.spec.choice)
       t.preview = preview(p, t, t.spec.design, t.version);
     updateDecision(t);

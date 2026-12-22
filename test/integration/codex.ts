@@ -139,3 +139,61 @@ test("the installed Codex CLI delivers a checked patch and independent reports u
   assert.equal(task.unknownUsage, 0);
   assert.equal(task.spec.goal, "Record item 83");
 });
+
+test("Codex gets a strict question ID schema for refinement and asks each decision once", async (t) => {
+  const f = local(t, [ticket(84)], { timeoutSeconds: 30 });
+  const draft = {
+    goal: "Simplify the editor",
+    scope: ["README.md"],
+    nonGoals: [],
+    questions: ["Who can edit?", "Where after saving?"],
+    acceptance: [{ criterion: "editor opens", method: "read file" }],
+    preserve: [],
+  };
+  const { env, calls, unexpected } = await offlineCodex(t, f.root, ({ request, reply }) => {
+    if (request.stage === "assess")
+      return reply({
+        goalClear: true,
+        changeClear: false,
+        visual: false,
+        sources: ["README.md"],
+        suggestedDependencies: [],
+        draft,
+      });
+    assert.equal(request.stage, "sharpen");
+    assert.deepEqual(request.existingQuestions, [
+      { id: "Q1", text: draft.questions[0], answered: false },
+      { id: "Q2", text: draft.questions[1], answered: false },
+    ]);
+    const item = request.outputSchema.properties.draft.properties.questions.items;
+    assert.equal(item.type, "object");
+    assert.equal(item.additionalProperties, false);
+    assert.deepEqual(item.required, ["id", "text"]);
+    assert.deepEqual(item.properties.id.anyOf, [
+      { type: "string", enum: ["Q1", "Q2"] },
+      { type: "null" },
+    ]);
+    return reply({
+      draft: { ...draft, questions: [{ id: "Q2", text: "Which page opens after saving?" }] },
+      currentPath: "editor",
+      proposal: "save",
+      comparison: "count",
+      page: "/editor",
+      directions: [],
+    });
+  });
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [entrypoint, "run", "--plan", "--json"],
+    {
+      cwd: f.repo,
+      env,
+      timeout: 45000,
+    },
+  );
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(calls, ["assess", "sharpen"]);
+  const [task] = JSON.parse(stdout);
+  assert.equal(task.status, "decision", task.message);
+  assert.deepEqual(task.spec.questions, ["Who can edit?", "Which page opens after saving?"]);
+});

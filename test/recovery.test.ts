@@ -567,6 +567,36 @@ test("the first interrupt saves the current planning result without starting ano
   );
 });
 
+test("interrupted refinement reconstructs the same question IDs and consumes the receipt once", async (t) => {
+  const f = lab(t, [ticket(113)]);
+  f.setup(`
+    if(stage==="assess")reply({...assessment,changeClear:false,draft:{...draft,questions:["Which role?"]}});
+    if(stage==="sharpen"){
+      process.kill(Number(process.env.TEST_CLI_OWNER),"SIGKILL");
+      reply({draft:{...draft,questions:[{id:"Q1",text:"Which role can edit?"}]},
+        currentPath:"editor",proposal:"save",comparison:"count",page:"/editor",directions:[]});
+    }
+  `);
+  crashController(f);
+  const saved = JSON.parse(f.cli("show", "113", "--json"));
+  assert.equal(saved.phase, "sharpen");
+  assert.equal(saved.pending.questionIds, true);
+  await eventually(
+    () =>
+      existsSync(join(saved.pending.dir, "exit.json")) &&
+      !JSON.parse(f.cli("show", "113", "--json")).running,
+    "refinement receipt did not arrive",
+  );
+  const [resumed] = JSON.parse(f.cli("run", "--plan", "--json"));
+  assert.equal(resumed.status, "decision", resumed.message);
+  assert.deepEqual(resumed.spec.questions, ["Which role can edit?"]);
+  assert.equal(resumed.spec.questionCatalog[0].id, "Q1");
+  assert.deepEqual(
+    f.requests().map((r) => r.stage),
+    ["assess", "sharpen"],
+  );
+});
+
 test("an interrupt after one check leaves subsequent commands for the next run", (t) => {
   const f = lab(t, [ticket(104)]);
   enableVerify(f);

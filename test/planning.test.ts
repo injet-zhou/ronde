@@ -103,6 +103,124 @@ test("sharpen cannot silently discard a material question raised by the initial 
   assert.deepEqual(task.spec.questions, ["Which role?"]);
 });
 
+test("sharpen rephrases three decisions by ID and records one answer for each, even out of order", (t) => {
+  const f = lab(t, [ticket(17)], { checks: green });
+  enableVerify(f);
+  const original = ["Which team?", "Where after saving?", "Where after cancelling?"];
+  const refined = [
+    "Which team can edit?",
+    "Which page opens after saving?",
+    "Which page opens after cancelling?",
+  ];
+  f.setup(
+    `
+    if(stage==="assess")reply({...assessment,changeClear:false,draft:{...draft,questions:${JSON.stringify(original)}}});
+    if(stage==="sharpen"){
+      const questions=request.existingQuestions.map(({id},i)=>({id,text:${JSON.stringify(refined)}[i]})).reverse();
+      reply({draft:{...draft,questions},currentPath:"editor",proposal:"save",comparison:"count",page:"/editor",directions:[]});
+    }
+  ` +
+      worker +
+      review +
+      verification,
+  );
+  const [planned] = JSON.parse(f.cli("run", "--plan", "--json"));
+  assert.equal(planned.status, "decision", planned.message);
+  assert.deepEqual(planned.spec.questions, refined);
+  assert.deepEqual(
+    f.requests().map((r) => r.stage),
+    ["assess", "sharpen"],
+  );
+  const sharpen = f.requests()[1]!;
+  assert.deepEqual(
+    sharpen.existingQuestions,
+    original.map((text, i) => ({ id: "Q" + (i + 1), text, answered: false })),
+  );
+  assert.match(sharpen.instructions, /reuse its exact id/);
+  f.cli("answer", "17", "Dashboard", "--question", "3", "--version", "1");
+  f.cli("answer", "17", "Owners", "Report", "--version", "2");
+  const [ready] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(ready.status, "ready", ready.message);
+  assert.deepEqual(ready.spec.questions, []);
+  assert.deepEqual(
+    ready.spec.questionCatalog,
+    refined.map((text, i) => ({
+      id: "Q" + (i + 1),
+      text,
+      aliases: [original[i]],
+      answerIndex: [1, 2, 0][i],
+    })),
+  );
+  assert.deepEqual(
+    f
+      .requests()
+      .at(-1)!
+      .requirements.filter((r: { id: string }) => r.id.startsWith("D"))
+      .map((r: { criterion: string }) => r.criterion),
+    [refined[2] + "\nDashboard", refined[0] + "\nOwners", refined[1] + "\nReport"],
+  );
+  assert.deepEqual(JSON.parse(f.cli("show", "17", "--version", "1", "--json")).questions, refined);
+  f.cli("audit", "17");
+});
+
+test("replanning preserves answers and omitted questions, and gives a similar new decision a fresh ID", (t) => {
+  const f = lab(t, [ticket(18)]);
+  f.setup(`
+    if(stage==="assess")reply({...assessment,changeClear:false,draft:{...draft,questions:["Save path?","Cancel path?"]}});
+    if(stage==="sharpen")reply({draft:{...draft,questions:[{id:"Q1",text:"Where after saving?"}]},
+      currentPath:"editor",proposal:"save",comparison:"count",page:"/editor",directions:[]});
+  `);
+  f.cli("run", "--plan");
+  f.cli("answer", "18", "Dashboard", "--question", "1", "--version", "1");
+  f.cli("depend", "18", "909", "--version", "2");
+  f.cli("depend", "18", "909", "--remove", "--version", "2");
+  f.setup(`
+    if(stage==="assess")reply({...assessment,changeClear:false,draft:{...draft,questions:[
+      {id:"Q1",text:"After saving, which route?"},{id:null,text:"Save path?"},{id:null,text:"Where after saving a copy?"}
+    ]}});
+    if(stage==="sharpen")reply({draft:{...draft,questions:[{id:"Q3",text:"Where after saving a duplicate?"}]},
+      currentPath:"editor",proposal:"save",comparison:"count",page:"/editor",directions:[]});
+  `);
+  const [next] = JSON.parse(f.cli("run", "--plan", "--json"));
+  assert.equal(next.status, "decision", next.message);
+  assert.deepEqual(next.spec.questions, ["Cancel path?", "Where after saving a duplicate?"]);
+  assert.deepEqual(next.spec.answers, [
+    { questions: ["Where after saving?"], answer: "Dashboard" },
+  ]);
+  const prior = [
+    { id: "Q1", text: "Where after saving?", answered: true },
+    { id: "Q2", text: "Cancel path?", answered: false },
+  ];
+  assert.deepEqual(f.requests()[2]!.existingQuestions, prior);
+  assert.deepEqual(f.requests()[3]!.existingQuestions, [
+    ...prior,
+    { id: "Q3", text: "Where after saving a copy?", answered: false },
+  ]);
+});
+
+for (const [name, questions] of Object.entries({
+  unknown: [{ id: "Q9", text: "New role?" }],
+  repeated: [
+    { id: "Q1", text: "Role A?" },
+    { id: "Q1", text: "Role B?" },
+  ],
+  conflicting: [{ id: "Q1", text: "Tab?" }],
+})) {
+  test("sharpen refuses " + name + " question IDs before creating a brief", (t) => {
+    const f = lab(t, [ticket(19)]);
+    f.setup(`
+      if(stage==="assess")reply({...assessment,changeClear:false,draft:{...draft,questions:["Role?","Tab?"]}});
+      if(stage==="sharpen")reply({draft:{...draft,questions:${JSON.stringify(questions)}},
+        currentPath:"editor",proposal:"save",comparison:"count",page:"/editor",directions:[]});
+    `);
+    const [paused] = JSON.parse(f.cli("run", "--plan", "--json"));
+    assert.equal(paused.status, "incomplete", paused.message);
+    assert.match(paused.message, /格式异常|确认问题编号/);
+    assert.equal(paused.version, 0);
+    assert.equal(paused.spec, undefined);
+  });
+}
+
 test("planning cannot rely on a fabricated repository path", (t) => {
   const f = lab(t, [ticket(31)]);
   f.setup(

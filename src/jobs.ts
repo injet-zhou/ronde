@@ -139,7 +139,17 @@ export const execute = Effect.fn("jobs.execute")(function* (
   t: Task,
   request: Job,
   input: string,
-  { schema, checkName, servers }: { schema?: unknown; checkName?: string; servers?: McpServer[] },
+  {
+    schema,
+    checkName,
+    servers,
+    questionIds,
+  }: {
+    schema?: unknown;
+    checkName?: string;
+    servers?: McpServer[];
+    questionIds?: true;
+  },
 ) {
   const db = yield* Store;
   const number = t.issue.number;
@@ -229,6 +239,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
       });
     }
     t.pending = {
+      questionIds,
       dir: path,
       key,
       kind: job.kind,

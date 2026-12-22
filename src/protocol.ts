@@ -12,23 +12,44 @@ export const draftSchema = S.Struct({
   preserve: S.Array(requirement),
   questions: S.Array(text),
 });
-export const assessmentSchema = S.Struct({
-  goalClear: S.Boolean,
-  changeClear: S.Boolean,
-  visual: S.Boolean,
-  sources: S.Array(text).check(S.isMinLength(1)),
-  suggestedDependencies: S.Array(issueNumber),
-  draft: draftSchema,
-});
-export type Assessment = typeof assessmentSchema.Type;
-export const autoAssessmentSchema = S.Struct({
-  ...assessmentSchema.fields,
-  mcp: S.Struct({
-    servers: S.Array(text),
-    reason: text.check(S.isPattern(/^[^\x00-\x1f]{1,500}$/)),
-  }),
-});
+export type Question = {
+  id: string;
+  text: string;
+  aliases?: readonly string[];
+  // Zero-based position in this brief's answers. Display positions change after each reply.
+  answerIndex?: number;
+};
+
+export function planningDraft(questions: readonly Question[], allowStrings: boolean) {
+  if (!questions.length) return draftSchema;
+  const update = S.Struct({ id: S.NullOr(S.Literals(questions.map((q) => q.id))), text });
+  return S.Struct({
+    ...draftSchema.fields,
+    // Older custom JSON adapters only return strings.
+    questions: S.Array(allowStrings ? S.Union([update, text]) : update),
+  });
+}
+type Draft = ReturnType<typeof planningDraft>;
+export const assessmentSchema = (draft: Draft) =>
+  S.Struct({
+    goalClear: S.Boolean,
+    changeClear: S.Boolean,
+    visual: S.Boolean,
+    sources: S.Array(text).check(S.isMinLength(1)),
+    suggestedDependencies: S.Array(issueNumber),
+    draft,
+  });
+export type Assessment = ReturnType<typeof assessmentSchema>["Type"];
+export const autoAssessmentSchema = (draft: Draft) =>
+  S.Struct({
+    ...assessmentSchema(draft).fields,
+    mcp: S.Struct({
+      servers: S.Array(text),
+      reason: text.check(S.isPattern(/^[^\x00-\x1f]{1,500}$/)),
+    }),
+  });
 export type Brief = typeof draftSchema.Type & {
+  questionCatalog?: readonly Question[];
   original: Issue;
   checklists?: { original: readonly string[]; revised?: readonly string[] };
   issue: Issue;
@@ -49,16 +70,17 @@ export const reframeSchema = S.Struct({
   problem: text,
   observations: S.Array(text).check(S.isMinLength(1)),
 });
-export const sharpenSchema = S.Struct({
-  draft: draftSchema,
-  currentPath: text,
-  proposal: text,
-  comparison: text,
-  page: text,
-  directions: S.Array(S.Struct({ label: text, rationale: text, svg: text })),
-});
+export const sharpenSchema = (draft: Draft) =>
+  S.Struct({
+    draft,
+    currentPath: text,
+    proposal: text,
+    comparison: text,
+    page: text,
+    directions: S.Array(S.Struct({ label: text, rationale: text, svg: text })),
+  });
 export type Reframed = typeof reframeSchema.Type;
-export type Proposal = typeof sharpenSchema.Type;
+export type Proposal = ReturnType<typeof sharpenSchema>["Type"];
 const work = { summary: text, gaps: S.Array(text) };
 // Codex structured output requires an explicit value. Existing JSON
 // adapters may omit the flag when the worker did all the requested work.
