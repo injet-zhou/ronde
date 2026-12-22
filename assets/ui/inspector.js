@@ -43,6 +43,7 @@ import {
   quote,
 } from "./common.js";
 import { phaseState, phaseName, phaseLabel } from "./queue.js";
+import { renderMarkdown, renderInlineMarkdown } from "./markdown.js";
 
 const verdicts = {
   passed: ["done", "通过"],
@@ -56,6 +57,11 @@ function verdict(value) {
 const more = (title, body, open = false, extra = "") =>
   `<details class="disclosure" ${open ? "open" : ""}><summary>${h(title)}${extra}${icon("down", 15)}</summary><div class="fold">${body}</div></details>`;
 const para = (text) => (text ? `<p class="prose">${h(text)}</p>` : "");
+const md = (text) => (text ? `<div class="markdown">${renderMarkdown(text)}</div>` : "");
+const mdList = (items) =>
+  items?.length
+    ? `<ul class="bullets md-list">${items.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</ul>`
+    : "";
 const sub = (title, inside, extra = "") =>
   inside
     ? `<section class="block"><div class="spread"><h3>${h(title)}</h3>${extra}</div>${inside}</section>`
@@ -156,7 +162,7 @@ function designDecision(s) {
   const design = s.design;
   return `<div class="design-decision">
     ${title("选择页面方向", action("compare", "并排查看", "columns", "plain compact-action"))}
-    ${para(s.problem?.problem ?? s.goal)}
+    ${md(s.problem?.problem ?? s.goal)}
     ${choices(s, true)}
     <div class="button-row choice-buttons">${action("revise", "提出调整", "comment")}
       ${action("choose", "确认选择", "check", "affirm", app.choice ? "" : "disabled")}</div>
@@ -174,7 +180,7 @@ function questions(s) {
   if (!pending(s)) return "";
   return `<div class="decision">
    ${title("需要确认", `<span class="muted">${s.questions.length} 个问题</span>`)}
-   ${s.questions.map((q, i) => `<div class="question"><span class="serial">${i + 1}</span>${para(q)}${action("answer", "答复", null, "link", `data-question="${i + 1}"`)}</div>`).join("")}
+   ${s.questions.map((q, i) => `<div class="question"><span class="serial">${i + 1}</span>${md(q)}${action("answer", "答复", null, "link", `data-question="${i + 1}"`)}</div>`).join("")}
    ${s.questions.length > 1 ? `<div class="button-row">${action("answer", "逐项答复全部问题", "comment", "affirm")}</div>` : ""}
    </div>`;
 }
@@ -621,14 +627,14 @@ function summaryFor(t, index) {
         (s
           ? sub(
               "任务目标",
-              para(s.goal) +
+              md(s.goal) +
                 (s.choice
                   ? `<div class="row picked-summary">${icon("done", 15)}已选方向 · ${h(s.choice.label)}</div>`
                   : ""),
               go("brief", "完整说明"),
-            ) + sub("改动范围", bullets(s.scope))
-          : sub("原始需求", para(t.issue.body || t.issue.title))) +
-        (t.directionRequest ? sub("上次调整意见", para(t.directionRequest.reason)) : "")
+            ) + sub("改动范围", mdList(s.scope))
+          : sub("原始需求", t.issue.body ? md(t.issue.body) : para(t.issue.title))) +
+        (t.directionRequest ? sub("上次调整意见", md(t.directionRequest.reason)) : "")
       );
     case 1:
       return (
@@ -767,7 +773,10 @@ function brief(t) {
             `data-version="${t.version}"`,
           )
         : alert("尚未完成规划，先查看原始 Issue。", "waiting")) +
-      sub("Issue #" + t.id, para(t.issue.title) + para(t.issue.body || "无正文")) +
+      sub(
+        "Issue #" + t.id,
+        para(t.issue.title) + (t.issue.body ? md(t.issue.body) : para("无正文")),
+      ) +
       dependencies(t)
     );
   const origin = s.original;
@@ -777,9 +786,14 @@ function brief(t) {
     (s.version !== t.brief?.version
       ? alert("仅查阅此版本，当前执行仍以最新说明为准。", "waiting")
       : "") +
-    sub("任务目标", para(s.goal)) +
-    more("原始 Issue #" + t.id, para(origin.title) + para(origin.body || "无正文")) +
-    (revised ? more("修订后的 Issue", para(s.issue.title) + para(s.issue.body)) : "") +
+    sub("任务目标", md(s.goal)) +
+    more(
+      "原始 Issue #" + t.id,
+      para(origin.title) + (origin.body ? md(origin.body) : para("无正文")),
+    ) +
+    (revised
+      ? more("修订后的 Issue", para(s.issue.title) + (s.issue.body ? md(s.issue.body) : ""))
+      : "") +
     sub("改动范围", bullets(s.scope)) +
     sub("不在范围内", bullets(s.nonGoals)) +
     sub("待确认问题", bullets(s.questions)) +
@@ -788,7 +802,7 @@ function brief(t) {
       s.answers
         .map(
           (a, i) =>
-            `<div class="answer"><b>D${i + 1} · ${h(a.questions.join(" / "))}</b>${para(a.answer)}</div>`,
+            `<div class="answer"><b>D${i + 1} · ${h(a.questions.join(" / "))}</b>${md(a.answer)}</div>`,
         )
         .join(""),
     ) +
@@ -796,7 +810,7 @@ function brief(t) {
       ? sub(
           "页面方案" + (s.choice ? " · 已选" + s.choice.label : ""),
           para(s.problem?.problem) +
-            para(s.design.proposal) +
+            md(s.design.proposal) +
             choices(s, false) +
             more(
               "设计依据",

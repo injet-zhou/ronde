@@ -49,7 +49,7 @@ flowchart TD
 | `src/mcp-session.ts`、`mcp-transport.ts`、`mcp-stdio.ts`                         | 隔离的 MCP 会话、上游握手、工具校验、转发与调用记录                 |
 | `src/cli.ts`、`args.ts`、`output.ts`、`presentation.ts`                          | 命令、进程信号、终端和 JSON 输出                                    |
 | `src/ui.ts`、`ui-data.ts`、`ui-actions.ts`                                       | 本机 HTTP 服务、只读队列和详情、受限的管理操作                      |
-| `assets/ui/workspace.js`、`queue.js`、`inspector.js`、`dialogs.js`、`monitor.js` | 单仓库工作台、执行阶段、决策、运行概览和复盘                        |
+| `assets/ui/workspace.js`、`queue.js`、`inspector.js`、`markdown.js`、`dialogs.js`、`monitor.js` | 单仓库工作台、执行阶段、决策、运行概览和复盘                        |
 | `src/engine.ts`                                                                  | Effect 并发任务、阶段转换、轮询与优雅退出                           |
 | `src/store.ts`                                                                   | 实现 `Store` 服务。SQLite WAL、事务、版本、事件、进程锁和修订号     |
 | `src/forge.ts`、`hosting.ts`、`remote-snapshot.ts`                               | Forge 服务、本机演示、站点与仓库标识、远端依赖和合并状态            |

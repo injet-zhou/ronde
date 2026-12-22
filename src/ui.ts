@@ -31,6 +31,7 @@ const product = new Set([
   "/workspace.js",
   "/common.js",
   "/queue.js",
+  "/markdown.js",
   "/inspector.js",
   "/dialogs.js",
   "/monitor.js",
