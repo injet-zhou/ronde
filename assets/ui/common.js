@@ -135,6 +135,8 @@ export function refreshElapsed(root = document) {
     if (meter) {
       meter.value = Math.min(n, meter.max);
       wrap.classList.toggle("overtime", n >= meter.max);
+      const remaining = wrap.querySelector("[data-remaining]");
+      if (remaining) remaining.textContent = clockLabel(Math.ceil(meter.max - n));
     }
   }
 }

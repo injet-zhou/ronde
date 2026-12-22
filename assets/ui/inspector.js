@@ -298,14 +298,31 @@ function ruleInfo(rule) {
     }`;
 }
 
-function runTime(run) {
+function runTime(t) {
+  const run = t.pending;
   const limit = run.timeoutSeconds;
+  const remaining = limit
+    ? `<span>预计剩余 <time class="mono" data-remaining>--:--</time></span>`
+    : "";
+  const coverage = app.data.coverage?.find((row) => row.id === t.id);
+  const progress =
+    run.kind === "check" && t.step === "check"
+      ? "本轮检查已通过 " +
+        (t.checks?.items.filter((i) => i.status === "passed").length ?? 0) +
+        " / " +
+        app.project.checks.length
+      : coverage
+        ? coverage.reported
+          ? "执行器自报已核对 " + coverage.reported + " / " + coverage.total + " 项要求，待正式验证"
+          : "共 " + coverage.total + " 项要求，等待执行器上报进度"
+        : "";
   return `<div class="run-time">
     <div class="spread">
       <span class="row">${icon("clock", 15)}已运行 ${elapsed(run.dispatchedAt)}</span>
       ${limit ? `<span class="limit">时限 <span class="mono">${clockLabel(limit)}</span></span>` : ""}
     </div>
     ${limit ? `<progress aria-label="已用时间占单步时限的比例" value="0" max="${limit}"></progress>` : ""}
+    ${remaining || progress ? `<div class="spread run-estimate">${remaining}<span>${h(progress)}</span></div>` : ""}
     <div class="spread"><small>${stamp(run.dispatchedAt, "second")} 派发</small>${logs("pending", "查看实时输出")}</div>
     </div>`;
 }

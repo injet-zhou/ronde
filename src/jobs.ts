@@ -144,11 +144,13 @@ export const execute = Effect.fn("jobs.execute")(function* (
     checkName,
     servers,
     questionIds,
+    coverageHint,
   }: {
     schema?: unknown;
     checkName?: string;
     servers?: McpServer[];
     questionIds?: true;
+    coverageHint?: true;
   },
 ) {
   const db = yield* Store;
@@ -240,6 +242,10 @@ export const execute = Effect.fn("jobs.execute")(function* (
     }
     t.pending = {
       questionIds,
+      coverageHint,
+      ...(agent && ["implement", "maintain", "review", "verify"].includes(t.phase)
+        ? { stageGuidance: true as const }
+        : {}),
       dir: path,
       key,
       kind: job.kind,

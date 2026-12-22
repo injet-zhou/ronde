@@ -1,6 +1,7 @@
 import { forgeLinks } from "./hosting.ts";
-import { dirname, join } from "node:path";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { join } from "node:path";
+import { readSync } from "node:fs";
+import { coverageReader, evidenceFolder, withLog } from "./live-coverage.ts";
 import type { Project } from "./config.ts";
 import { verificationSkipText, type TaskView, type RuleProposal, type CheckItem } from "./model.ts";
 import { ciPassed, ciUrl } from "./ci.ts";
@@ -119,19 +120,23 @@ function present(t: TaskView) {
 }
 
 export function queueReader(project: Project) {
-  let previous: Projection<ReturnType<typeof present>> | undefined;
+  const projectTask = (t: TaskView) => ({ row: present(t), progress: coverageReader(project, t) });
+  let previous: Projection<ReturnType<typeof projectTask>> | undefined;
+  let readers: NonNullable<ReturnType<typeof coverageReader>>[] = [];
   let tasks: ReturnType<typeof present>[] = [];
   let generation = 0;
   return () => {
-    const data = readLedger(project, (db) => db?.projectQueue(present, previous));
+    const data = readLedger(project, (db) => db?.projectQueue(projectTask, previous));
     const health = data?.health ?? { lastSuccessAt: null, failedSince: null };
     const queue = data?.queue;
     if (previous !== queue) {
       previous = queue;
       generation++;
+      const entries = queue ? [...queue.entries.values()] : [];
+      readers = entries.flatMap(({ value }) => (value.progress ? [value.progress] : []));
       tasks = queue
-        ? [...queue.entries.values()]
-            .map((row) => row.value)
+        ? entries
+            .map((entry) => entry.value.row)
             .sort((a, b) => Number(a.state === "done") - Number(b.state === "done") || b.id - a.id)
         : [];
     }
@@ -142,6 +147,7 @@ export function queueReader(project: Project) {
       warning: syncWarning(health),
       health,
       tasks,
+      coverage: readers.map((read) => read()).filter(Boolean),
       generation,
     };
   };
@@ -262,13 +268,6 @@ function event(row: Record<string, unknown>) {
   };
 }
 
-function evidenceFolder(p: Project, n: number, dir: string) {
-  const root = join(p.data, "evidence", String(n));
-  return (
-    dirname(dir) === root &&
-    [dirname(root), root, dir].every((path) => lstatSync(path).isDirectory())
-  );
-}
 function approval(p: Project, t: TaskView) {
   const r = t.proposal;
   if (!r) return;
@@ -415,23 +414,12 @@ export function readLog(p: Project, id: number, target: string) {
   }
   function tail(name: string) {
     if (!dir) return;
-    const file = join(dir, name);
-    try {
-      if (!lstatSync(file).isFile()) return;
-      const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const stat = fstatSync(fd);
-        if (!stat.isFile() || stat.nlink !== 1) return;
-        const buf = Buffer.alloc(Math.min(16384, stat.size));
-        const offset = stat.size - buf.length;
-        const bytes = readSync(fd, buf, 0, buf.length, offset);
-        return { clipped: offset > 0, text: safe(buf.toString("utf8", 0, bytes)) };
-      } finally {
-        closeSync(fd);
-      }
-    } catch {
-      return;
-    }
+    return withLog(dir, name, (fd, size) => {
+      const buf = Buffer.alloc(Math.min(16384, size));
+      const offset = size - buf.length;
+      const bytes = readSync(fd, buf, 0, buf.length, offset);
+      return { clipped: offset > 0, text: safe(buf.toString("utf8", 0, bytes)) };
+    });
   }
   return { revision: t.revision, stdout: tail("stdout.log"), stderr: tail("stderr.log") };
 }

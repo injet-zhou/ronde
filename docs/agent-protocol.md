@@ -38,6 +38,12 @@
 - 两者默认不提供通用 Shell、网络或委派工具。实现阶段可另行授权 MCP，工具权限取决于服务端限制。请把测试命令放在 `checks` 中。`verify` 额外收到差异预览和 `executedChecks`，后者只含本提交的检查名、状态和退出码。验收仍需自行取得每个编号的证据。若必要步骤要求执行任意命令或访问浏览器，请为相关阶段选择具备相应能力的执行器。无法取得证据时须如实返回 `incomplete` 和 `gaps`。
 - 真实 CLI 的离线协议检查使用 `npm run test:harness`，实测版本为 Pi 1.10.0、OpenCode 2.6.5。该命令创建临时 HOME 和回环模拟提供方，不需要个人登录。它会检查工具可见性、越界读写、结构化结果、用量和取证。
 
+## 可选的核对进度
+
+`maintain` 和 `verify` 可以在核对一批要求后单独发送一行 `RONDE_COVERAGE I0 A1 P1`。仅填写本次请求中实际核对过的要求编号。Codex 可通过中间消息上报，Ronde 只读取已完成的 `agent_message` 事件。其他执行器的适配程序可向标准错误写入独立的进度行。保留原有的标准输出和最终 JSON 格式。
+
+工作台按派发目录增量统计要求编号，忽略重复编号、未知编号与未写完的行。自报数仅供跟踪，正式结果仍须通过退出记录、报告和证据校验。未上报进度不影响执行。
+
 ## Codex
 
 默认设置为 `{"driver":"codex","command":["codex"]}`。需要支持 `exec`、`--ephemeral`、`--no-subagents`、`--json`、`--sandbox`、`--output-schema` 和 `-o` 的版本。可通过 `codex exec --help` 核对本机选项。Ronde 使用[非交互执行](https://developers.openai.com/codex/noninteractive/)，不恢复旧会话。

@@ -29,7 +29,7 @@ export function mount(project: Project, manage?: boolean, slots?: WorkerPool) {
     status() {
       const state = read();
       const job = operations?.current();
-      const signature = JSON.stringify([state.generation, state.health, job]);
+      const signature = JSON.stringify([state.generation, state.health, state.coverage, job]);
       if (signature !== previous) {
         previous = signature;
         etag = '"' + randomUUID() + '"';
