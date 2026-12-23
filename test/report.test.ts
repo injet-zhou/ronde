@@ -227,7 +227,7 @@ test("offline example accepts a sample revision, keeps the first pair and verifi
 });
 
 test("an approval view relates protected edits to the requirement and hides approval after the patch drifts", (t) => {
-  const f = lab(t, [ticket(136)], { checks: green });
+  const f = lab(t, [ticket(136)], { checks: green, parallelVerify: false });
   enableVerify(f);
   f.setup(
     worker +

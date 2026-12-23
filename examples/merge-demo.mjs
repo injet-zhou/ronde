@@ -22,10 +22,9 @@ function merge(number) {
   const db = new DatabaseSync(join(data, "state.sqlite"), { readOnly: true });
   let task;
   try {
-    const row = db
-      .prepare("SELECT document FROM tasks WHERE repo=? AND number=?")
+    task = db
+      .prepare("SELECT status, base, head FROM tasks WHERE repo=? AND number=?")
       .get(config.repo, Number(number));
-    task = row && JSON.parse(row.document);
   } finally {
     db.close();
   }

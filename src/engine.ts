@@ -1,11 +1,8 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { repositoryKey } from "./hosting.ts";
-import { writeJson } from "./files.ts";
 import { mismatch } from "./evidence.ts";
 import { maintain, needsMaintenance, removeCandidate } from "./maintenance.ts";
 import { gate, publish } from "./publish.ts";
-import { retryReview, review, skipUnconfiguredVerification, verify } from "./review.ts";
+import { review, skipUnconfiguredVerification, verify } from "./review.ts";
 import { Duration, Effect, FiberSet, Queue } from "effect";
 import { plan } from "./planning.ts";
 import type { Project } from "./config.ts";
@@ -20,7 +17,7 @@ import {
   validateCheckout,
   verifyDraft,
 } from "./git.ts";
-import { discardStale, runImprovementWorker } from "./jobs.ts";
+import { discardStale } from "./jobs.ts";
 import {
   invalidate,
   manualDefect,
@@ -30,11 +27,13 @@ import {
 } from "./model.ts";
 import { Store } from "./store.ts";
 import { RegisterChild } from "./process.ts";
-import { fresh, refreshClaim, sync } from "./sync.ts";
+import { refreshClaim, sync } from "./sync.ts";
 import { checks, implement } from "./work.ts";
 import { DispatchControl, type WorkerPool } from "./worker-pool.ts";
-import { diagnosePending } from "./coordinator-agent.ts";
 import { checkIntegrationOrder } from "./integration-order.ts";
+import { startDaemon, type DaemonHandle } from "./daemon.ts";
+import { assessBaseAdvance } from "./base-invalidation.ts";
+import { parallelVerify } from "./parallel-verify.ts";
 
 const advance = Effect.fn("advance")(function* (
   p: Project,
@@ -81,19 +80,72 @@ const advance = Effect.fn("advance")(function* (
     t.proposal.base === base &&
     (!t.proposal.approval || !!t.proposal.approvedAt);
   if (t.head && (head !== t.head || t.base !== base) && !t.pending && !finishingMaintenance) {
-    invalidate(t);
-    delete t.proposal;
-    delete t.ruleTree;
-    if (!t.spec && t.assessment && (!t.directionRequest || t.directionRequest.reassess)) {
-      delete t.assessment;
-      delete t.reframed;
-      t.phase = "assess";
+    let incrementalClean = false;
+    const priorBase = t.base;
+    const priorHead = t.head;
+    const priorReview = t.review;
+    const priorVerification = t.verification;
+    const alreadyRebound =
+      !!priorReview?.reboundFrom &&
+      priorReview.status === "passed" &&
+      priorReview.base === base &&
+      priorReview.head === priorHead &&
+      !p.strictBaseRevalidation;
+    if (alreadyRebound) {
+      incrementalClean = true;
+    } else if (
+      priorBase &&
+      priorBase !== base &&
+      !p.strictBaseRevalidation &&
+      priorReview?.status === "passed" &&
+      t.spec
+    ) {
+      const probe = yield* assessBaseAdvance(
+        t.worktree,
+        p.data,
+        priorBase,
+        priorHead,
+        base,
+        t.spec.scope,
+      );
+      incrementalClean = probe.clean;
     }
-    if (t.feedback) {
-      delete t.feedback;
+    if (incrementalClean && priorBase) {
+      delete t.retest;
+      delete t.ci;
+      delete t.checks;
+      t.review = {
+        ...priorReview!,
+        base,
+        head,
+        reboundFrom: priorReview!.reboundFrom ?? priorBase,
+        reboundFromHead: priorReview!.reboundFromHead ?? priorHead,
+      };
+      if (priorVerification?.status === "passed" || priorVerification?.status === "skipped") {
+        t.verification = {
+          ...priorVerification,
+          base,
+          head,
+          reboundFrom: priorVerification.reboundFrom ?? priorBase,
+          reboundFromHead: priorVerification.reboundFromHead ?? priorHead,
+        };
+      }
       t.phase = "check";
+    } else {
+      invalidate(t);
+      delete t.proposal;
+      delete t.ruleTree;
+      if (!t.spec && t.assessment && (!t.directionRequest || t.directionRequest.reassess)) {
+        delete t.assessment;
+        delete t.reframed;
+        t.phase = "assess";
+      }
+      if (t.feedback) {
+        delete t.feedback;
+        t.phase = "check";
+      }
+      if (t.spec && t.phase !== "implement") t.phase = "check";
     }
-    if (t.spec && t.phase !== "implement") t.phase = "check";
   }
   if (!t.pending && !finishingMaintenance) {
     t.head = head;
@@ -108,12 +160,8 @@ const advance = Effect.fn("advance")(function* (
     if (yield* attempt(() => db.stopped(t))) return;
     yield* attempt(() => db.assertStep(t));
     yield* attempt(p.assertConfig);
-    if (
-      !t.pending &&
-      ["implement", "check", "publish", "review", "maintain", "verify"].includes(t.phase) &&
-      !(yield* fresh(p, t))
-    )
-      return;
+    // Remote refresh is owned by the Sync Loop and targeted checks immediately
+    // before external side effects (push, publish, gate). Never hit the forge per step.
     if (stop.aborted) return;
     switch (t.phase) {
       case "implement":
@@ -128,7 +176,20 @@ const advance = Effect.fn("advance")(function* (
         yield* maintain(p, t);
         break;
       case "publish":
-        yield* publish(p, t);
+        if (
+          p.parallelVerify !== false &&
+          !t.pending &&
+          !t.review &&
+          !t.verification &&
+          !t.ruleRequest &&
+          !t.pendingCreate &&
+          t.checks?.status === "passed" &&
+          !(yield* needsMaintenance(p, t))
+        ) {
+          yield* parallelVerify(p, t, stop);
+        } else {
+          yield* publish(p, t);
+        }
         break;
       case "review":
         yield* review(p, t);
@@ -143,6 +204,43 @@ const advance = Effect.fn("advance")(function* (
       default:
         return;
     }
+  }
+});
+
+const verifyUnknownEvidence = Effect.fn("coordinator.verifyEvidence")(function* (
+  p: Project,
+  stop: AbortSignal,
+  id?: number,
+) {
+  if (!p.coordinator || stop.aborted || p.configChanged.aborted) return;
+  const db = yield* Store;
+  const pending = yield* attempt(() => db.uncheckedEvidence(id));
+  for (const { number, trigger } of pending) {
+    if (stop.aborted || p.configChanged.aborted) return;
+    const t = yield* attempt(() => db.get(number));
+    if (!t) continue;
+    const items = [
+      ...(t.checks?.items ?? []),
+      ...[
+        t.review,
+        t.verification?.status !== "skipped" ? t.verification : undefined,
+        t.proposal,
+      ].filter((v) => !!v),
+    ];
+    let probe: "missing" | "mismatch" | "consistent" = "missing";
+    let reason = "尚无完整证据，请核对环境和缺少的输入";
+    if (items.length) {
+      probe = "consistent";
+      reason = "留存证据摘要一致，请核对触发事件并确认是否重试";
+      for (const item of items) {
+        if (yield* Effect.promise(() => mismatch(item))) {
+          probe = "mismatch";
+          reason = "证据文件与留存摘要不符，请核对现场";
+          break;
+        }
+      }
+    }
+    yield* attempt(() => db.recordEvidenceProbe(number, trigger, probe, reason));
   }
 });
 
@@ -214,7 +312,10 @@ const dispatch = Effect.fn("dispatch")(function* (
         // Leave both the global permit and the task lease free while waiting.
         if (!control || !start || !queue.size || stop.aborted || p.configChanged.aborted) return;
         if ((yield* attempt(() => db.get(start.id)))?.status !== "queued") return;
-        yield* Effect.sleep(500);
+        yield* Effect.raceFirst(
+          Queue.take(db.workerChanges),
+          Effect.raceFirst(untilStopped(stop), Effect.sleep(Duration.seconds(5))),
+        );
       }
       delayed = true;
     }
@@ -227,46 +328,9 @@ const dispatch = Effect.fn("dispatch")(function* (
       discard: true,
     },
   );
-  yield* Effect.all([workers, diagnosePending(p, stop, start?.id)], { concurrency: 2 });
-  yield* diagnosePending(p, stop, start?.id);
+  yield* workers;
+  yield* verifyUnknownEvidence(p, stop, start?.id);
   if (!planOnly) yield* checkIntegrationOrder(p, stop);
-  if (polling && !planOnly && !stop.aborted && p.coordinator?.improvement) {
-    // No original task lease survives into this path. The independent
-    // supervisor never calls this dispatcher, even on the fallback path.
-    const improve = Effect.gen(function* () {
-      const request = yield* attempt(() => db.reserveImprovement());
-      if (!request) return;
-      const { grant, examples } = request;
-      const result = yield* Effect.promise(async () => {
-        try {
-          const { supervise } = await import("./guardian.ts");
-          return await supervise(
-            grant.policy,
-            grant.signature,
-            repositoryKey(p),
-            examples,
-            runImprovementWorker,
-          );
-        } catch {
-          return {
-            fault: grant.signature,
-            at: new Date().toISOString(),
-            status: "alert" as const,
-            attempts: 0,
-            reason: "无法核对改进授权或执行状态",
-          };
-        }
-      });
-      yield* attempt(() => db.coordination.finishImprovement(grant.signature, result));
-    });
-    if (!slots) yield* improve;
-    else
-      yield* Effect.acquireUseRelease(
-        slots.acquire(p, stop),
-        (slot) => (slot ? improve : Effect.void),
-        (slot) => Effect.sync(() => slot?.release()),
-      );
-  }
 });
 
 export const retry = Effect.fn("retry")(function* (
@@ -286,7 +350,6 @@ export const retry = Effect.fn("retry")(function* (
     if (!dirty) delete t.worker.blocked;
     else if (t.worker.dir === t.agentRuns?.at(-1)?.dir) yield* verifyDraft(p, t);
   }
-  const repairing = yield* retryReview(p, t);
   const skipped = t.status === "incomplete" && skipUnconfiguredVerification(p, t);
   // A failed maintainer may have left partial rule edits. Never carry those
   // edits into a session that is asked to reconsider the original coverage.
@@ -313,11 +376,9 @@ export const retry = Effect.fn("retry")(function* (
         ? verificationSkipText + "，等待合并核对"
         : correction
           ? "已核对人工修复提交 · " + correction
-          : repairing
-            ? "恢复审查中已复现的缺陷，等待修复"
-            : t.worker?.blocked
-              ? "核对并继续上次实现 · " + t.worker.dir
-              : "用户要求重试当前阶段") + (stale ? " · 原维护目录 " + stale.dir : ""),
+          : t.worker?.blocked
+            ? "核对并继续上次实现 · " + t.worker.dir
+            : "用户要求重试当前阶段") + (stale ? " · 原维护目录 " + stale.dir : ""),
       addedMinutes,
     ),
   );
@@ -331,8 +392,6 @@ export function pollRepository(
   start?: TaskStart,
 ) {
   return Effect.gen(function* () {
-    const db = yield* Store;
-    yield* attempt(() => db.coordination.heartbeat());
     if (!slots) return yield* sync(p, start);
     const control = yield* DispatchControl;
     const poll = slots.polls.withPermits(1)(
@@ -385,7 +444,8 @@ export const watch = Effect.fn("watch")(function* (
   slots?: WorkerPool,
   onPoll?: () => void,
 ) {
-  stop = AbortSignal.any([stop, p.configChanged]);
+  const daemonStop = new AbortController();
+  stop = AbortSignal.any([stop, p.configChanged, daemonStop.signal]);
   const pool = yield* FiberSet.make<void, never>();
   let delay = 500;
   const display = render.pipe(
@@ -400,25 +460,21 @@ export const watch = Effect.fn("watch")(function* (
   // Publish local progress even when the next network poll is a minute
   // away. Coalesce concurrent commits and never queue old task snapshots.
   const db = yield* Store;
-  const pulse = (status: "active" | "stopped") => {
-    if (!p.coordinator) return;
-    writeJson(join(p.data, "scheduler.json"), {
-      service: repositoryKey(p),
-      at: new Date().toISOString(),
-      status,
-      pid: process.pid,
+  let daemon: DaemonHandle | undefined;
+  if (!slots) {
+    daemon = yield* Effect.tryPromise({
+      try: () =>
+        startDaemon(p.data, {
+          active: () => db.activeWorkerCount(),
+          limit: () => p.maxWorkers,
+          pause: (issue, revision) => db.pause(issue, revision),
+          stop: () => daemonStop.abort("daemon-stop"),
+        }),
+      catch: (e) => problem(e instanceof Error ? e.message : String(e)),
     });
-  };
-  if (p.coordinator)
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        try {
-          pulse("stopped");
-        } catch {
-          onError("无法写入调度器停用状态");
-        }
-      }),
-    );
+    const handle = daemon;
+    yield* Effect.addFinalizer(() => Effect.promise(() => handle.close()));
+  }
   yield* Effect.forkScoped(
     Queue.take(db.workerChanges).pipe(
       Effect.andThen(() => Effect.sleep(delay)),
@@ -428,7 +484,7 @@ export const watch = Effect.fn("watch")(function* (
   );
   while (!stop.aborted) {
     const polling = Effect.gen(function* () {
-      yield* attempt(() => pulse("active"));
+      daemon?.touch();
       const poll = yield* pollRepository(p, stop, slots);
       if (!poll) return;
       onPoll?.();

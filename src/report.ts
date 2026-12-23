@@ -98,7 +98,26 @@ function renderBlock(t: Task, ready: boolean, start: string, end: string, width:
             " · " +
             line(c.description),
         );
-      if (t.maintenance.approvedAt) header.push("- 人工确认于 " + t.maintenance.approvedAt);
+      if (t.maintenance.approvalReasons?.length || t.maintenance.falsificationWarning) {
+        header.push(
+          "",
+          "> **⚠️ 需合并前人工确认的验证规则变更**" +
+            (t.maintenance.approvalMode === "evidence"
+              ? "（`ruleApprovalMode: evidence`，未在流水线中段中断）"
+              : ""),
+        );
+        for (const reason of t.maintenance.approvalReasons ?? []) {
+          header.push("> - " + line(reason));
+        }
+        if (
+          t.maintenance.falsificationWarning &&
+          !t.maintenance.approvalReasons?.includes(t.maintenance.falsificationWarning)
+        ) {
+          header.push("> - " + line(t.maintenance.falsificationWarning));
+        }
+      }
+      if (t.maintenance.approvedAt && t.maintenance.approvalMode !== "evidence")
+        header.push("- 人工确认于 " + t.maintenance.approvedAt);
     }
     if (skipped) return [...header, "", "#### 独立验收", verificationSkipText, end].join("\n");
     header.push("", "#### 验收证据");

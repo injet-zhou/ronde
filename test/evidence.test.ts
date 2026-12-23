@@ -65,7 +65,12 @@ test("changes to evidence while acceptance is still running prevent promotion", 
     if(stage==="verify"){
       const {readdirSync}=await import("node:fs");
       const root=${JSON.stringify(join(f.data, "evidence", "103"))};
-      const review=readdirSync(root).find(s=>s.includes("-review-"));
+      let review;
+      const limit=Date.now()+5000;
+      while(!(review=readdirSync(root).find(s=>s.includes("-review-")))&&Date.now()<limit){
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);
+      }
+      if(!review)throw Error("review evidence directory never appeared");
       writeFileSync(root+"/"+review+"/job.json","{}");
     }
  ` +

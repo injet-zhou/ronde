@@ -1,0 +1,115 @@
+import { strict as assert } from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { test } from "node:test";
+import { transition, type TaskState } from "../src/state-machine.ts";
+import { green, review, worker } from "./actors.ts";
+import { lab, ticket } from "./fixture.ts";
+
+test("reconcile transition enforces incremental vs strict base invalidation and plan reset", () => {
+  const ready: TaskState = {
+    kind: "Ready",
+    specVersion: 1,
+    base: "base1",
+    head: "head1",
+    pull: {
+      number: 1,
+      issue: 1,
+      branch: "ronde/issue-1",
+      base: "main",
+      head: "head1",
+      state: "open",
+      draft: false,
+      url: "https://example.invalid/pr/1",
+      body: "",
+      mergedAt: null,
+    },
+    evidenceIds: ["e1"],
+  };
+
+  // Incremental clean base advance preserves review/verify via keepReviewAndVerify side effect.
+  const inc = transition(
+    ready,
+    {
+      type: "BaseChanged",
+      base: "base2",
+      head: "head1",
+      hasPending: false,
+      incrementalClean: true,
+    },
+    { maxRepairs: 2, strictBaseRevalidation: false },
+  );
+  assert.equal(inc.nextState.kind, "Verifying");
+  assert.equal(inc.nextState.base, "base2");
+  assert.deepEqual(inc.domainEvents.map((e) => e.type), ["base_rebound"]);
+  assert.equal(inc.sideEffects[0]?.type, "invalidate_artifacts");
+  assert.equal(inc.sideEffects[0]?.keepReviewAndVerify, true);
+
+  // Strict mode forces full invalidation.
+  const strict = transition(
+    ready,
+    {
+      type: "BaseChanged",
+      base: "base2",
+      head: "head1",
+      hasPending: false,
+      incrementalClean: true,
+    },
+    { maxRepairs: 2, strictBaseRevalidation: true },
+  );
+  assert.equal(strict.sideEffects[0]?.type, "invalidate_artifacts");
+  assert.equal(strict.sideEffects[0]?.keepReviewAndVerify, undefined);
+
+  // Editing an issue resets to Planning and clears auto MCP decision.
+  const edited = transition(ready, { type: "IssueEdited" }, { maxRepairs: 2 });
+  assert.equal(edited.nextState.kind, "Planning");
+  assert.ok(edited.sideEffects.some((fx) => fx.type === "clear_auto_mcp_decision"));
+  assert.ok(edited.sideEffects.some((fx) => fx.type === "invalidate_maintenance"));
+});
+
+test("SQLite Schema v2 separates hot columns from cold specs, runs, artifacts and attempts", (t) => {
+  const f = lab(t, [ticket(1)], {
+    checks: [{ name: "fail", command: [process.execPath, "-e", "process.exit(1)"] }],
+    maxRepairs: 0,
+  });
+  f.setup(worker + review);
+  const [task] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(task.status, "manual");
+  assert.ok(task.attempts?.length === 1);
+
+  const db = new DatabaseSync(join(f.data, "state.sqlite"), { readOnly: true });
+  try {
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
+    const hot = db
+      .prepare("SELECT state_kind, status, version, base, head, state_json FROM tasks WHERE number=1")
+      .get()!;
+    assert.equal(hot.state_kind, "Blocked");
+    assert.equal(hot.status, "manual");
+    const compact = JSON.parse(String(hot.state_json));
+    for (const cold of ["spec", "agentRuns", "checks", "review", "verification", "mcpRuns", "attempts"]) {
+      assert.equal(Object.hasOwn(compact, cold), false, "cold key leaked into hot row: " + cold);
+    }
+    assert.equal(db.prepare("SELECT count(*) AS n FROM task_specs WHERE number=1").get()?.n, 1);
+    assert.ok(Number(db.prepare("SELECT count(*) AS n FROM task_runs WHERE number=1").get()?.n) >= 2);
+    const kinds = db
+      .prepare("SELECT kind FROM task_artifacts WHERE number=1 ORDER BY kind")
+      .all()
+      .map((r) => String(r.kind));
+    assert.ok(kinds.includes("checks"));
+    assert.ok(kinds.includes("attempts"));
+  } finally {
+    db.close();
+  }
+});
+
+test("SQLite Schema v2 round-trips ready task across cold tables cleanly", (t) => {
+  const f = lab(t, [ticket(2)], { checks: green });
+  f.setup(worker + review);
+  const [ready] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(ready.status, "ready");
+  assert.equal(ready.state.kind, "Ready");
+  const shown = JSON.parse(f.cli("show", "2", "--json"));
+  assert.equal(shown.spec.version, ready.spec.version);
+  assert.equal(shown.review.dir, ready.review.dir);
+  assert.equal(shown.verification.status, "skipped");
+});

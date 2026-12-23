@@ -209,9 +209,9 @@ test("a confirmed merge also releases a dependent in later focused polls without
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line).variables.number ?? "scan"),
-    // Reconfirm #8 before assessment and implementation. The stored merge
-    // must release it without either query fetching the predecessor again.
-    ["scan", 8, 8],
+    // Reconfirm #8 once before planning/execution without redundant per-step polls.
+    // The stored merge must release it without querying the predecessor again.
+    ["scan", 8],
   );
 });
 
@@ -1060,6 +1060,7 @@ for (const change of ["issue", "head", "base"] as const) {
       " during a later CI poll withdraws existing readiness in the same sync",
     (t) => {
       const f = ghFlow(t);
+      if (change === "base") f.configure({ strictBaseRevalidation: true });
       const [ready] = JSON.parse(f.cli("run", "--json"));
       assert.equal(ready.status, "ready", ready.message);
       const file = join(f.root, "pr.json");

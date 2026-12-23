@@ -9,8 +9,9 @@
 ```text
 ronde/
 ├── config.json
-├── scheduler.json            启用协调后的常驻心跳及主动停用标记
-├── state.sqlite
+├── daemon.lock               单写入 Daemon 锁（含 PID 与启动标记）
+├── daemon.sock               Unix Domain Socket 控制面（路径超 92 字节时回退到 /tmp/ronde-<hash>.sock）
+├── state.sqlite              Schema v2（冷热分离：tasks、task_specs、task_runs、task_artifacts）
 ├── state.sqlite-wal           运行期间可能存在
 ├── state.sqlite-shm
 ├── reports/
@@ -53,9 +54,9 @@ ronde audit --json
 
 省略编号时按 Issue 编号扫描整个队列，包括已合并任务。命令以只读方式打开 SQLite，逐项读取任务的一个修订版本。运行中可能有新进展，JSON 的 `tasks[].revision` 标明本次使用的版本。命令不访问远端，不启动 Agent，不改任务、租约或 PR。
 
-阶段证据包括当前任务记录仍引用的仓库检查、规则提案和维护结果、独立审查与验收，以及仍用于修复的检查反馈。会核对各文件摘要、任务版本与执行记录，并对照保留的 Agent 报告。规则维护绑定的是生成候选提交时的 HEAD。正在运行的命令、旧轮次已失效的记录、规划和实现会话不计入阶段证据。通过 `ronde history N` 可追查更早的目录。输出中的 `legacyReceipts` 是旧版退出记录数，这类记录只含退出码、信号和错误信息，仍核对文件摘要。
+阶段证据包括当前任务记录仍引用的仓库检查、规则提案和维护结果、独立审查与验收，以及仍用于修复的检查反馈。会核对各文件摘要、任务版本与执行记录，并对照保留的 Agent 报告。规则维护绑定的是生成候选提交时的 HEAD。正在运行的命令、旧轮次已失效的记录、规划和实现会话不计入阶段证据。通过 `ronde history N` 可追查更早的目录。v2 数据库（`PRAGMA user_version = 2`）不再兼容旧版回执或旧版表结构。
 
-另行核对所有留有执行配置的 Agent 派发，包括规划、实现、失败和重试。逐次比对 `job.json` 的文件摘要、任务、阶段、版本、修复轮次、输入指纹以及驱动、模型与字段来源。`tasks[].dispatches` 统计核对通过的派发次数。此项核对不能代替阶段证据。
+另行核对所有留有执行配置的 Agent 派发，包括规划、实现、失败和重试。逐次比对 `job.json` 的语义幂等键 `key`、任务、阶段、版本、修复轮次以及驱动、模型与字段来源。`tasks[].dispatches` 统计核对通过的派发次数。此项核对不能代替阶段证据。
 
 - `records` 与 `files` 是核对的阶段记录和文件数。每条仓库命令单独计算。未配置验收 Skill 时，`tasks[].verificationSkipped` 标明跳过，核对版本和提交绑定，记录数不会增加。尚无证据的任务单列在 `empty` 计数中。
 - `affected` 是发现异常的任务数。查看 `tasks[].problems` 可定位阶段、原因和文件路径，输出不含原始日志。

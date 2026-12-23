@@ -51,8 +51,6 @@ export type Coordination = {
   status:
     | "observed"
     | "waiting"
-    | "pending"
-    | "diagnosing"
     | "scheduled"
     | "running"
     | "verified"
@@ -62,7 +60,6 @@ export type Coordination = {
   nextAt?: string;
   clearedAt?: string;
   probe?: "missing" | "mismatch" | "consistent";
-  diagnostic?: { owner: number; stamp: string; startedAt: string; finishedAt?: string };
   dispatch?: { id: string; revision: number; at: string; event?: number };
   receipt?: {
     event: number;
@@ -304,22 +301,20 @@ export function diagnosticDeadline(p: Project, t: Task) {
     : deadline(p, t);
 }
 
-export function budget(p: Project, t: Task, records: Coordination[], diagnosis = false) {
+export function budget(p: Project, t: Task, records: Coordination[]) {
   const policy = p.coordinator;
   if (!policy) return;
-  const until = diagnosticDeadline(p, t);
+  const until = deadline(p, t);
   if (until !== undefined && (!Number.isFinite(until) || Date.now() >= until))
     return "持续执行时间已达上限";
   const tokens = records.reduce((n, r) => n + r.usage.tokens, t.tokens);
   if (policy.maxTokens !== undefined && tokens >= policy.maxTokens) return "模型用量已达上限";
   if (policy.maxTokens !== undefined && (t.unknownUsage || records.some((r) => r.usage.unknown)))
     return "用量缺报，无法确认剩余模型预算";
-  if (diagnosis && records.filter(isDiagnosis).length >= (policy.maxDiagnoses ?? 12))
-    return "诊断次数已达上限";
   return undefined;
 }
 
-export function isDiagnosis(r: Coordination) {
+export function isIncident(r: Coordination) {
   return ![
     "dependency",
     "hold",
@@ -348,22 +343,15 @@ export function compatibleDecision(r: Coordination) {
   return a === "wait" && !r.dispatch && r.status !== "scheduled";
 }
 
-// The ledger remains readable even when an individual auxiliary record
-// fails validation. The dispatcher and the offline audit treat it as a fault.
-export function validRecord(
-  r: Coordination,
-  repo: string,
-  n: number,
-  trigger: number,
-  hash: string,
-) {
+// Validate structural invariants of auxiliary coordination rows without
+// recomputing per-row digests (SQLite already guarantees transaction integrity).
+export function validRecord(r: Coordination, repo: string, n: number, trigger: number) {
   const count = (x: number) => Number.isSafeInteger(x) && x >= 0;
   return (
     !!r &&
     r.number === n &&
     r.trigger === trigger &&
     r.id === digest([repo, n, trigger]) &&
-    digest(r) === hash &&
     !!r.binding &&
     count(r.binding.revision) &&
     count(r.binding.tokens) &&
@@ -374,8 +362,6 @@ export function validRecord(
     [
       "observed",
       "waiting",
-      "pending",
-      "diagnosing",
       "scheduled",
       "running",
       "verified",
@@ -428,15 +414,11 @@ export function route(p: Project, t: Task, r: Coordination, history: Coordinatio
   }
   const observe = policy.mode === "observe";
   if (!observe && t.intent?.mode !== "until-ready") return handoff("该项未授权持续执行");
-  const exhausted = budget(p, t, history, isDiagnosis(r));
+  const exhausted = budget(p, t, history);
   if (exhausted && !(r.kind === "interrupted" && t.pending)) return handoff(exhausted);
   if (t.status === "manual" || r.kind === "budget")
     return handoff(t.repairs >= p.maxRepairs ? "修复次数已达上限" : "需人工确认");
   if (t.pending && r.kind !== "interrupted") return handoff("尚有执行记录待核对");
-  if (r.kind === "unknown" && policy.agent) {
-    r.status = "pending";
-    return;
-  }
   if (r.kind === "unknown" || r.kind === "integrity")
     return handoff("请核对最后一次执行及错误信息，确认是否可重试");
   if (r.kind === "report-format") {

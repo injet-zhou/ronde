@@ -45,9 +45,7 @@ export const checkIntegrationOrder = Effect.fn("coordinator.integration")(functi
                 env: {
                   ...executionEnvironment("check"),
                   GIT_OBJECT_DIRECTORY: scratch,
-                  GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(
-                    join(dirname(p.data), "objects"),
-                  ),
+                  GIT_ALTERNATE_OBJECT_DIRECTORIES: join(dirname(p.data), "objects"),
                   GIT_NO_LAZY_FETCH: "1",
                 },
               },

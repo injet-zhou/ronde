@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +7,10 @@ import { green, maintenance, review, verification, worker } from "./actors.ts";
 import { enableVerify, lab, ticket } from "./fixture.ts";
 
 test("offline audit checks all stored final evidence after merge and reports each changed path without writing", (t) => {
-  const f = lab(t, [ticket(12), ticket(13, { dependencies: [99] })], { checks: green });
+  const f = lab(t, [ticket(12), ticket(13, { dependencies: [99] })], {
+    checks: green,
+    parallelVerify: false,
+  });
   enableVerify(f);
   f.setup(
     worker + review.replace("features:[]", 'features:["README"]') + maintenance + verification,
@@ -89,7 +91,15 @@ test("a missing manifest entry and a verdict linked to the wrong revision cannot
   ready.review.version++;
   ready.verification.items[0].evidence = "different local summary";
   const db = new DatabaseSync(join(f.data, "state.sqlite"));
-  db.prepare("UPDATE tasks SET document=? WHERE number=22").run(JSON.stringify(ready));
+  db.prepare(
+    "UPDATE task_artifacts SET summary_json=? WHERE number=22 AND kind='checks'",
+  ).run(JSON.stringify(ready.checks));
+  db.prepare(
+    "UPDATE task_artifacts SET summary_json=?, version=? WHERE number=22 AND kind='review'",
+  ).run(JSON.stringify(ready.review), ready.review.version);
+  db.prepare(
+    "UPDATE task_artifacts SET summary_json=? WHERE number=22 AND kind='verification'",
+  ).run(JSON.stringify(ready.verification));
   db.close();
   const result = f.invoke("audit", "--json");
   assert.equal(result.status, 1);
@@ -124,28 +134,15 @@ test("unconfirmed rule proposals are audited without applying their checks or ac
   assert.equal(after.revision, paused.revision);
 });
 
-test("a legacy receipt is explicitly counted and still needs all archived file digests", (t) => {
+test("an offline audit detects a corrupted exit receipt even when stdout is unchanged", (t) => {
   const f = lab(t, [ticket(17)], { checks: green, maxRepairs: 0 });
   f.configure({
-    checks: [{ name: "legacy", command: [process.execPath, "-e", "process.exit(1)"] }],
+    checks: [{ name: "check", command: [process.execPath, "-e", "process.exit(1)"] }],
   });
   f.setup(worker);
   const [task] = JSON.parse(f.cli("run", "--json"));
   assert.equal(task.status, "manual");
   const check = task.checks.items[0];
-  const receipt = join(check.dir, "exit.json");
-  writeFileSync(receipt, JSON.stringify({ code: 1, signal: null, error: "" }));
-
-  check.evidence["exit.json"] = createHash("sha256").update(readFileSync(receipt)).digest("hex");
-  task.feedback.checks[0] = check;
-  const db = new DatabaseSync(join(f.data, "state.sqlite"));
-  db.prepare("UPDATE tasks SET document=? WHERE number=17").run(JSON.stringify(task));
-  db.close();
-  const result = JSON.parse(f.cli("audit", "17", "--json"));
-  assert.equal(result.records, 1);
-  assert.equal(result.files, 5);
-  assert.equal(result.legacyReceipts, 1);
-  assert.match(f.cli("audit", "17"), /旧版/);
   writeFileSync(join(check.dir, "stdout.log"), "changed");
   assert.equal(f.invoke("audit", "17").status, 1);
 });

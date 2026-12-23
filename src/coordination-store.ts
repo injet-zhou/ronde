@@ -2,9 +2,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { problem } from "./errors.ts";
-import { alive, birth } from "./pids.ts";
-import type { Diagnosis } from "./coordinator-agent.ts";
-import type { RepairResult } from "./guardian.ts";
 import type { BranchPair, Conflict } from "./integration-order.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Project } from "./config.ts";
@@ -28,7 +25,7 @@ import { autonomous, currentPolicy, type Task } from "./model.ts";
 export const coordinationSchema = `
  CREATE TABLE IF NOT EXISTS coordination(
    repo TEXT NOT NULL, number INTEGER NOT NULL, trigger INTEGER NOT NULL,
-   document TEXT NOT NULL CHECK(json_valid(document)), hash TEXT NOT NULL,
+   document TEXT NOT NULL CHECK(json_valid(document)),
    PRIMARY KEY(repo,number,trigger), FOREIGN KEY(trigger) REFERENCES events(id),
    FOREIGN KEY(repo,number) REFERENCES tasks(repo,number)
  ) STRICT;
@@ -43,19 +40,12 @@ export const coordinationSchema = `
  CREATE TABLE IF NOT EXISTS coordination_human(
    repo TEXT NOT NULL, number INTEGER NOT NULL, event INTEGER PRIMARY KEY REFERENCES events(id)
  ) STRICT;
- CREATE TABLE IF NOT EXISTS improvements(
-   repo TEXT NOT NULL, signature TEXT NOT NULL, owner INTEGER NOT NULL, stamp TEXT NOT NULL,
-   document TEXT NOT NULL CHECK(json_valid(document)), PRIMARY KEY(repo,signature)
- ) STRICT;
  CREATE TABLE IF NOT EXISTS integration_order(
    repo TEXT NOT NULL, first INTEGER NOT NULL, second INTEGER NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
    PRIMARY KEY(repo,first,second)
  ) STRICT;
  CREATE TABLE IF NOT EXISTS coordination_stop(
    repo TEXT PRIMARY KEY, number INTEGER NOT NULL, trigger INTEGER NOT NULL, reason TEXT NOT NULL
- ) STRICT;
- CREATE TABLE IF NOT EXISTS scheduler_heartbeat(
-   repo TEXT PRIMARY KEY, at TEXT NOT NULL
  ) STRICT;`;
 
 // Ledger owns the transaction. Coordination never emits a task event of its own.
@@ -75,32 +65,23 @@ export class CoordinationLog {
       !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coordination'").get();
   }
 
-  heartbeat() {
-    if (this.p.coordinator)
-      this.db
-        .prepare("INSERT OR REPLACE INTO scheduler_heartbeat VALUES(?,?)")
-        .run(this.repo, new Date().toISOString());
-  }
-
   records(n?: number, damaged?: { number: number; trigger: number }[]): Coordination[] {
     if (!this.enabled) return [];
     const rows =
       n === undefined
         ? this.db
-            .prepare(
-              "SELECT number,trigger,document,hash FROM coordination WHERE repo=? ORDER BY trigger",
-            )
+            .prepare("SELECT number,trigger,document FROM coordination WHERE repo=? ORDER BY trigger")
             .all(this.repo)
         : this.db
             .prepare(
-              "SELECT number,trigger,document,hash FROM coordination WHERE repo=? AND number=? ORDER BY trigger",
+              "SELECT number,trigger,document FROM coordination WHERE repo=? AND number=? ORDER BY trigger",
             )
             .all(this.repo, n);
     return rows.flatMap((row) => {
       const r: Coordination = JSON.parse(String(row.document));
       const number = Number(row.number),
         trigger = Number(row.trigger);
-      if (validRecord(r, this.repo, number, trigger, String(row.hash))) return [r];
+      if (validRecord(r, this.repo, number, trigger)) return [r];
       damaged?.push({ number, trigger });
       return [];
     });
@@ -116,16 +97,11 @@ export class CoordinationLog {
         (r) => (r.files.length || r.unavailable) && (!n || r.order.includes(n)),
       ),
       heartbeat: this.enabled
-        ? (this.db.prepare("SELECT at FROM scheduler_heartbeat WHERE repo=?").get(this.repo)?.at ??
-          null)
+        ? (this.db
+            .prepare("SELECT max(at) AS at FROM events WHERE repo=?")
+            .get(this.repo)?.at ?? null)
         : null,
       records: this.records(n, damaged),
-      improvements: this.enabled
-        ? this.db
-            .prepare("SELECT document FROM improvements WHERE repo=?")
-            .all(this.repo)
-            .map((row) => JSON.parse(String(row.document)) as RepairResult)
-        : [],
     };
   }
   private integrations(): Conflict[] {
@@ -135,21 +111,25 @@ export class CoordinationLog {
         `SELECT i.document FROM integration_order i
       JOIN tasks a ON a.repo=i.repo AND a.number=i.first
       JOIN tasks b ON b.repo=i.repo AND b.number=i.second
-      WHERE i.repo=? AND json_extract(a.document,'$.head')=json_extract(i.document,'$.heads[0]')
-      AND json_extract(b.document,'$.head')=json_extract(i.document,'$.heads[1]')
-      AND json_extract(a.document,'$.status')<>'done' AND json_extract(b.document,'$.status')<>'done'`,
+      WHERE i.repo=? AND a.head=json_extract(i.document,'$.heads[0]')
+      AND b.head=json_extract(i.document,'$.heads[1]')
+      AND a.status<>'done' AND b.status<>'done'`,
       )
       .all(this.repo)
       .map((r) => JSON.parse(String(r.document)));
   }
+  conflictingPairs(): Array<[number, number]> {
+    return this.integrations()
+      .filter((row) => !row.unavailable && row.files.length > 0)
+      .map((row) => row.order);
+  }
   pairs() {
     const heads = this.db
       .prepare(
-        `SELECT number,json_extract(document,'$.head') head FROM tasks
-      WHERE repo=? AND json_extract(document,'$.status')<>'done' AND
-        json_extract(document,'$.head')<>json_extract(document,'$.base') AND
-        json_extract(document,'$.phase') IN ('check','publish','maintain','review','verify','gate')
-      ORDER BY json_extract(document,'$.createdAt'),number`,
+        `SELECT number, head FROM tasks
+      WHERE repo=? AND status<>'done' AND head IS NOT NULL AND head<>base
+        AND phase IN ('check','publish','maintain','review','verify','gate')
+      ORDER BY created_at, number`,
       )
       .all(this.repo)
       .filter((row) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(row.head)));
@@ -169,56 +149,6 @@ export class CoordinationLog {
       .prepare("INSERT OR REPLACE INTO integration_order VALUES(?,?,?,?)")
       .run(this.repo, ...result.order, JSON.stringify(result));
   }
-  occupied() {
-    if (!this.p.coordinator?.improvement) return 0;
-    return this.db
-      .prepare("SELECT owner,stamp FROM improvements WHERE repo=? AND owner>0")
-      .all(this.repo)
-      .filter((r) => alive(Number(r.owner), String(r.stamp))).length;
-  }
-  reserveImprovement() {
-    const grant = this.p.coordinator?.improvement;
-    if (!grant || this.suspended() || process.env.RONDE_REPAIR_GUARD) return;
-    const { signature } = grant;
-    if (
-      this.db
-        .prepare("SELECT 1 FROM improvements WHERE repo=? AND signature=?")
-        .get(this.repo, signature)
-    )
-      return;
-    const cases = this.records().filter(
-      (r) =>
-        r.signature === signature &&
-        r.binding.intent === "until-ready" &&
-        ["read", "unknown", "setup", "maintenance-timeout", "write"].includes(r.kind) &&
-        r.status !== "stale",
-    );
-    if (cases.length < 2) return;
-    const examples = cases
-      .slice(-3)
-      .map((r) => ({ number: r.number, trigger: r.trigger, phase: r.binding.phase }));
-    this.db.prepare("INSERT INTO improvements VALUES(?,?,?,?,?)").run(
-      this.repo,
-      signature,
-      process.pid,
-      birth(process.pid),
-      JSON.stringify({
-        fault: signature,
-        status: "attempting",
-        at: new Date().toISOString(),
-        attempts: 1,
-        path: "normal",
-      }),
-    );
-    return { grant, examples };
-  }
-  finishImprovement(signature: string, result: RepairResult) {
-    this.db
-      .prepare(
-        "UPDATE improvements SET document=?,owner=0 WHERE repo=? AND signature=? AND owner=?",
-      )
-      .run(JSON.stringify(result), this.repo, signature, process.pid);
-  }
   suspended() {
     if (!this.enabled || !autonomous(this.p)) return;
     return this.db
@@ -237,88 +167,33 @@ export class CoordinationLog {
 
   private store(r: Coordination) {
     this.db
-      .prepare("UPDATE coordination SET document=?,hash=? WHERE repo=? AND number=? AND trigger=?")
-      .run(JSON.stringify(r), digest(r), this.repo, r.number, r.trigger);
+      .prepare("UPDATE coordination SET document=? WHERE repo=? AND number=? AND trigger=?")
+      .run(JSON.stringify(r), this.repo, r.number, r.trigger);
   }
-  beginDiagnosis(get: (n: number) => Task | undefined, busy: (n: number) => boolean, id?: number) {
-    if (!this.p.coordinator?.agent || this.suspended()) return;
+  uncheckedUnknown(id?: number) {
+    if (!this.enabled || !this.p.coordinator || this.suspended()) return [];
     const rows = this.db
       .prepare(
         `SELECT number,trigger FROM coordination WHERE repo=? AND
-      json_extract(document,'$.status') IN ('pending','diagnosing') ORDER BY trigger`,
+      json_extract(document,'$.kind')='unknown' AND coalesce(json_extract(document,'$.probe'),'')<>'mismatch' ORDER BY trigger`,
       )
       .all(this.repo);
-    for (const row of rows) {
-      const n = Number(row.number);
-      if ((id !== undefined && n !== id) || busy(n)) continue;
-      const record = this.latest(n);
-      if (this.suspended()) return;
-      if (!record || record.trigger !== row.trigger) continue;
-      if (record.diagnostic) {
-        if (alive(record.diagnostic.owner, record.diagnostic.stamp)) continue;
-        record.status = "handoff";
-        record.reason = "诊断进程中断，已保留现场";
-        record.usage.unknown++;
-        this.store(record);
-        continue;
-      }
-      const task = get(n);
-      const history = this.records(n);
-      if (
-        !task ||
-        digest(decisionBinding(this.p, task)) !== digest(record.binding) ||
-        !currentPolicy(this.p, task)
-      ) {
-        record.status = "stale";
-        record.reason = "任务或策略已变化";
-        this.store(record);
-        continue;
-      }
-      const limit = budget(this.p, task, history);
-      if (limit) {
-        record.status = this.p.coordinator.mode === "observe" ? "observed" : "handoff";
-        record.reason = limit;
-        this.store(record);
-        continue;
-      }
-      record.status = "diagnosing";
-      record.diagnostic = {
-        owner: process.pid,
-        stamp: birth(process.pid),
-        startedAt: new Date().toISOString(),
-      };
-      this.store(record);
-      return { task, record, history };
-    }
-    return undefined;
+    return rows
+      .map((row) => ({ number: Number(row.number), trigger: Number(row.trigger) }))
+      .filter((row) => id === undefined || row.number === id);
   }
-  finishDiagnosis(
-    record: Coordination,
-    task: Task | undefined,
-    result: Diagnosis,
-    stopped: boolean,
+  recordProbe(
+    number: number,
+    trigger: number,
+    probe: NonNullable<Coordination["probe"]>,
+    reason: string,
   ) {
-    const existing = this.records(record.number).find((r) => r.id === record.id);
-    if (!existing || existing.diagnostic?.finishedAt || !existing.diagnostic) return;
-    existing.diagnostic.finishedAt = new Date().toISOString();
-    existing.usage = result.usage;
-    if (
-      stopped ||
-      existing.status !== "diagnosing" ||
-      !task ||
-      !currentPolicy(this.p, task) ||
-      digest(decisionBinding(this.p, task)) !== digest(record.binding)
-    ) {
-      existing.status = "stale";
-      existing.reason = "任务、策略或执行意图变化，已丢弃在途建议";
-    } else {
-      existing.status = this.p.coordinator?.mode === "observe" ? "observed" : "handoff";
-      if (result.decision) existing.decision = result.decision;
-      existing.reason = result.reason;
-      if (result.probe) existing.probe = result.probe;
-      if (result.probe === "mismatch") this.suspend(existing.number, existing.trigger);
-    }
-    this.store(existing);
+    const record = this.latest(number);
+    if (!record || record.trigger !== trigger || record.probe === "mismatch") return;
+    record.probe = probe;
+    record.reason = reason;
+    if (probe === "mismatch") this.suspend(number, trigger);
+    this.store(record);
   }
 
   private suspend(number: number, trigger: number) {
@@ -330,7 +205,7 @@ export class CoordinationLog {
   private latest(n: number): Coordination | undefined {
     const row = this.db
       .prepare(
-        `SELECT c.trigger,c.document,c.hash,e.at,e.version,e.phase,e.status
+        `SELECT c.trigger,c.document,e.at,e.version,e.phase,e.status
       FROM coordination c LEFT JOIN events e ON e.id=c.trigger AND e.repo=c.repo AND e.number=c.number
       WHERE c.repo=? AND c.number=? ORDER BY c.trigger DESC LIMIT 1`,
       )
@@ -338,7 +213,7 @@ export class CoordinationLog {
     if (!row) return;
     const r: Coordination = JSON.parse(String(row.document));
     if (
-      !validRecord(r, this.repo, n, Number(row.trigger), String(row.hash)) ||
+      !validRecord(r, this.repo, n, Number(row.trigger)) ||
       row.at !== r.at ||
       row.version !== r.binding.version ||
       row.phase !== r.binding.phase ||
@@ -358,9 +233,9 @@ export class CoordinationLog {
       .prepare(
         `SELECT t.number,
       (SELECT max(e.id) FROM events e WHERE e.repo=t.repo AND e.number=t.number) AS last,
-      json_type(t.document,'$.feedback') AS feedback
-      FROM tasks t WHERE t.repo=? AND json_extract(t.document,'$.intent.mode')='until-ready'
-      AND json_extract(t.document,'$.status') IN ('queued','incomplete') ORDER BY last`,
+      t.has_feedback AS feedback
+      FROM tasks t WHERE t.repo=? AND t.intent_mode='until-ready'
+      AND t.status IN ('queued','incomplete') ORDER BY last`,
       )
       .all(this.repo);
     for (const row of active) {
@@ -604,7 +479,7 @@ export class CoordinationLog {
         );
       } else if (!kind) return;
       else this.finish(previous, t, trigger, false, "等待人工决定");
-    } else if (previous && ["scheduled", "diagnosing", "pending"].includes(previous.status)) {
+    } else if (previous && previous.status === "scheduled") {
       previous.status = "stale";
       previous.reason = "原修订已变更";
       this.store(previous);
@@ -633,18 +508,12 @@ export class CoordinationLog {
     } else if (kind === "defect") {
       route(this.p, t, record, this.records(number));
       record.status = "observed";
-    } else if (
-      kind === "unknown" &&
-      this.p.coordinator.agent &&
-      this.records(number).filter((r) => !!r.diagnostic).length <
-        (this.p.coordinator.maxDiagnoses ?? 12)
-    )
-      record.status = "pending";
+    }
     if (previous?.trigger === trigger && previous.kind === "stalled") this.store(record);
     else
       this.db
-        .prepare("INSERT OR IGNORE INTO coordination VALUES(?,?,?,?,?)")
-        .run(this.repo, number, trigger, JSON.stringify(record), digest(record));
+        .prepare("INSERT OR IGNORE INTO coordination VALUES(?,?,?,?)")
+        .run(this.repo, number, trigger, JSON.stringify(record));
     return record;
   }
 }

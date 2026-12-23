@@ -66,13 +66,16 @@ export type CheckItem = {
   status: Verdict;
 };
 export type CheckReport = Binding & { status: Verdict; items: CheckItem[] };
-export type VerificationReport = Binding & Verification & { dir: string; evidence: Manifest };
+export type VerificationReport = Binding &
+  Verification & { dir: string; evidence: Manifest; reboundFrom?: string; reboundFromHead?: string };
 // Only the scheduler can skip acceptance. The agent's verdict schema stays strict.
 type VerificationSkip = Binding & {
   status: "skipped";
-  reason: "no-skill";
+  reason: "no-skill" | "low-risk-fast-track";
   dir?: never;
   evidence?: never;
+  reboundFrom?: string;
+  reboundFromHead?: string;
 };
 export const verificationSkipText = "未配置 verifySkill，已跳过独立验收";
 export type Feedback = {
@@ -94,7 +97,9 @@ export type RuleProposal = Binding &
     patch: string;
     evidence: Manifest;
     approval?: string;
+    approvalMode?: "gate" | "evidence";
     approvalReasons?: readonly string[];
+    falsificationWarning?: string;
     approvedAt?: string;
   };
 
@@ -121,14 +126,41 @@ export type AgentRun = {
   repair: number;
   dir: string;
   key: string;
-  jobHash: string;
   agent: AgentSnapshot;
   malformed?: Binding & { evidence: Manifest };
   gapEvidence?: Manifest;
   counterexample?: Binding & { input: string; evidence: Manifest };
 };
 
+import type {
+  AttemptRecord,
+  BlockedKind,
+  TaskState,
+  TaskStateKind,
+  TransitionPolicy,
+  TaskEvent,
+  DomainEvent,
+  SideEffect,
+} from "./state-machine.ts";
+export type {
+  AttemptRecord,
+  BlockedKind,
+  TaskState,
+  TaskStateKind,
+  TransitionPolicy,
+  TaskEvent,
+  DomainEvent,
+  SideEffect,
+};
+export { transition } from "./state-machine.ts";
+
 export interface Task {
+  // Explicit algebraic state machine representation (derived and persisted in Schema v2).
+  state?: TaskState;
+  // Attempt ledger for structured repair memory (Phase 6).
+  attempts?: AttemptRecord[];
+  // Risk tier determined from deterministic change metrics (Phase 5).
+  riskTier?: "low" | "standard" | "high";
   // Persist before a create. Absence on a subsequent GET is not proof that a POST failed.
   pendingCreate?: Binding & { branch: string };
   integrityFault?: true;
@@ -189,11 +221,9 @@ export interface Task {
   mergeWarning?: string;
   trial?: Trial;
   verification?: VerificationReport | VerificationSkip;
-  review?: Binding & Review & { dir: string; evidence: Manifest };
+  review?: Binding &
+    Review & { dir: string; evidence: Manifest; reboundFrom?: string; reboundFromHead?: string };
   pending?: {
-    questionIds?: true;
-    stageGuidance?: true;
-    coverageHint?: true;
     mcp?: SessionPolicy;
     dir: string;
     key: string;
@@ -235,9 +265,112 @@ export type TaskView = Task & {
   recordedStatus?: "ready" | "pending" | "decision";
 };
 
+export function deriveTaskState(t: Task): TaskState {
+  if (t.status === "done" && t.pull) {
+    return {
+      kind: "Done",
+      mergedAt: t.mergedAt ?? t.updatedAt,
+      pull: t.pull,
+      mergeWarning: t.mergeWarning,
+    };
+  }
+  const coreState = (): TaskState => {
+    if (["assess", "reframe", "sharpen"].includes(t.phase)) {
+      return {
+        kind: "Planning",
+        substage: t.phase as "assess" | "reframe" | "sharpen",
+        assessment: t.assessment,
+        reframed: t.reframed,
+        directionRequest: t.directionRequest,
+      };
+    }
+    if (t.status === "decision" && t.spec) {
+      return {
+        kind: "WaitingDecision",
+        specVersion: t.version,
+        pendingQuestions: t.spec.questions,
+        pendingDesign:
+          t.spec.design?.directions.length && !t.spec.choice && t.preview
+            ? {
+                preview: t.preview,
+                page: t.spec.design.page,
+                directionsCount: t.spec.design.directions.length,
+              }
+            : undefined,
+        pendingApproval: t.proposal?.approval
+          ? {
+              token: t.proposal.approval,
+              candidate: t.proposal.candidate,
+              reasons: t.proposal.approvalReasons ?? [],
+            }
+          : undefined,
+        resumePhase: t.phase as Exclude<Task["phase"], "assess" | "reframe" | "sharpen">,
+      };
+    }
+    if (t.status === "ready" && t.pull && t.base && t.head) {
+      const evidenceIds = [
+        ...(t.checks?.items.map((c) => c.dir) ?? []),
+        ...(t.review?.dir ? [t.review.dir] : []),
+        ...(t.verification && t.verification.status !== "skipped" ? [t.verification.dir] : []),
+        ...(t.maintenance?.dir ? [t.maintenance.dir] : []),
+      ];
+      return {
+        kind: "Ready",
+        specVersion: t.version,
+        base: t.base,
+        head: t.head,
+        pull: t.pull,
+        evidenceIds,
+      };
+    }
+    if (t.phase === "implement") {
+      return {
+        kind: "Implementing",
+        specVersion: t.version,
+        base: t.base ?? "",
+        head: t.head ?? "",
+        repair: t.repairs,
+        attempts: t.attempts ?? [],
+        feedback: t.feedback,
+        ruleRequest: t.ruleRequest,
+      };
+    }
+    return {
+      kind: "Verifying",
+      substage: t.phase as "check" | "publish" | "review" | "maintain" | "verify" | "gate",
+      specVersion: t.version,
+      base: t.base ?? "",
+      head: t.head ?? "",
+      pull: t.pull,
+      pendingCreate: t.pendingCreate,
+      ruleRequest: t.ruleRequest,
+      feedback: t.feedback,
+    };
+  };
+  if (t.status === "waiting") {
+    return {
+      kind: "WaitingDependency",
+      blockers: t.hold?.message || t.message,
+      problem: t.hold?.problem,
+      resumeState: coreState(),
+    };
+  }
+  if (t.status === "incomplete" || t.status === "manual" || t.status === "paused") {
+    return {
+      kind: "Blocked",
+      reason: t.message,
+      kindCode: t.status,
+      problem: t.hold?.problem,
+      integrityFault: t.integrityFault,
+      resumeState: coreState(),
+    };
+  }
+  return coreState();
+}
+
 export function newTask(p: Project, issue: Issue, mcp: McpGrant = disabled): Task {
   const now = new Date().toISOString();
-  return {
+  const task: Task = {
     issue,
     original: issue,
     mcp,
@@ -256,6 +389,8 @@ export function newTask(p: Project, issue: Issue, mcp: McpGrant = disabled): Tas
     createdAt: now,
     updatedAt: now,
   };
+  task.state = deriveTaskState(task);
+  return task;
 }
 export function eligible(p: Project, issue: Issue) {
   return issue.state === "open" && issue.labels.includes(p.label);

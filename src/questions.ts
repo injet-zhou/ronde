@@ -2,18 +2,16 @@ import { problem } from "./errors.ts";
 import type { Task } from "./model.ts";
 import { planningDraft, type Assessment, type Brief, type Question } from "./protocol.ts";
 
-export function questionPrompt(t: Task, catalog: readonly Question[], allowStrings: boolean) {
-  // A pending request must be reconstructed with its original instructions and schema.
-  const known = t.pending && !t.pending.questionIds ? [] : catalog;
-  const existingQuestions = known.map(({ id, text, answerIndex }) => ({
+export function questionPrompt(_t: Task, catalog: readonly Question[], allowStrings: boolean) {
+  const existingQuestions = catalog.map(({ id, text, answerIndex }) => ({
     id,
     text,
     answered: answerIndex !== undefined,
   }));
   return {
-    draft: planningDraft(known, allowStrings),
-    context: known.length ? { existingQuestions } : {},
-    instructions: known.length
+    draft: planningDraft(catalog, allowStrings),
+    context: catalog.length ? { existingQuestions } : {},
+    instructions: catalog.length
       ? " Use existingQuestions as the authoritative list across stages. Ronde keeps all unresolved questions automatically. " +
         "In draft.questions return only changes as {id,text}. Omit unchanged and answered decisions. " +
         "For the same decision, even if rephrased or made more specific, reuse its exact id at most once. " +

@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Effect } from "effect";
-import { ask, sessionAgent, stageGuidance } from "./agent.ts";
+import { ask, sessionAgent } from "./agent.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { digest } from "./files.ts";
 import { approvalReasons, approvalToken, checkedPatch } from "./rules.ts";
+import { verifyRuleInvariants } from "./invariants.ts";
 import { verifyIndex } from "./index-files.ts";
 import { clean, diff, git, recordedCommit, validateCheckout } from "./git.ts";
 import {
@@ -219,12 +220,10 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
       "Flag every potential relaxation. Do not commit. If no coverage change is needed, leave files unchanged. " +
       "A ruleRequest records a specific update requested by the Worker. Validate it against confirmed requirements. An empty implementation diff is expected for verification-only tasks. If the requested change cannot be made, explain the gap. " +
       "When ruleFeedback is present, the user rejected a prior proposal. Follow their reason and preserve existing assertions." +
-      (stageGuidance(t)
-        ? ` This session has a hard limit of ${agent.timeoutSeconds} seconds. Reserve time for cleanup and the final JSON report. ` +
-          "Use focused live checks for the required coverage and re-run affected probes after edits. " +
-          "Ronde runs the configured repository checks after applying rule changes. Avoid repeating the full suite here. " +
-          "Keep assertions that expose product defects and describe those failures in summary. Report any missing required coverage in gaps."
-        : ""),
+      ` This session has a hard limit of ${agent.timeoutSeconds} seconds. Reserve time for cleanup and the final JSON report. ` +
+      "Use focused live checks for the required coverage and re-run affected probes after edits. " +
+      "Ronde runs the configured repository checks after applying rule changes. Avoid repeating the full suite here. " +
+      "Keep assertions that expose product defects and describe those failures in summary. Report any missing required coverage in gaps.",
     {
       skill: yield* skill(t, "maintain-verification-skill"),
       spec: t.spec,
@@ -330,29 +329,53 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
     patch,
     key: yield* fingerprint(p, t, candidate),
   };
-  const reasons = approvalReasons(proposal, sections);
+  const invariants = yield* verifyRuleInvariants(p, t.base!, candidate, paths, t.worktree);
+  const reasons = approvalReasons(proposal, sections, invariants);
+  if (invariants.environmentMissing.length) {
+    reasons.push(
+      "临时验证目录缺少依赖，未能自动复核旧断言: " + invariants.environmentMissing.join("；"),
+    );
+  }
+  const falsificationNote = invariants.newAssertionsUnfalsified.length
+    ? "新增/修改的测试在旧基线实现上未复现失败（可能未覆盖本次变更）: " +
+      invariants.newAssertionsUnfalsified.join("、")
+    : "";
+  if (falsificationNote) {
+    proposal.falsificationWarning = falsificationNote;
+    if (!reasons.includes(falsificationNote)) reasons.push(falsificationNote);
+  }
   if (reasons.length) {
     proposal.approvalReasons = reasons;
     const token = approvalToken(t, proposal, content);
     proposal.approval = token;
-    t.status = "decision";
-    t.message =
-      "既有断言可能被移除或放宽\n" +
-      reasons.join("\n") +
-      "\n核对补丁 " +
-      patch +
-      "\nronde approve " +
-      t.issue.number +
-      " " +
-      token +
-      "\nronde reject " +
-      t.issue.number +
-      " " +
-      token +
-      " --reason '需要保留的断言'";
+    if (p.ruleApprovalMode === "evidence") {
+      // Explicitly tag evidence-mode approval so report.ts renders a prominent
+      // pre-merge warning banner in the PR/MR body with every approvalReason.
+      proposal.approvalMode = "evidence";
+      proposal.approvedAt = new Date().toISOString();
+    } else {
+      proposal.approvalMode = "gate";
+      t.status = "decision";
+      t.message =
+        "既有断言在 HEAD 实现上失败、新测试未反证失败或无法自动核对\n" +
+        reasons.join("\n") +
+        "\n核对补丁 " +
+        patch +
+        "\nronde approve " +
+        t.issue.number +
+        " " +
+        token +
+        "\nronde reject " +
+        t.issue.number +
+        " " +
+        token +
+        " --reason '需要保留的断言'";
+    }
   }
   t.proposal = proposal;
-  yield* attempt(() => db.save(t, "验证规则已核对 · " + patch));
+  yield* attempt(() =>
+    db.save(t, "验证规则已核对 · " + patch + (falsificationNote ? "\n[反证提示] " + falsificationNote : "")),
+  );
 });
 
 export const maintain = Effect.fn("maintain")(function* (p: Project, t: Task) {

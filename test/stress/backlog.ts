@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { hydrateTaskRow } from "../../src/store.ts";
 import { green, review, verification, worker } from "../actors.ts";
 import { enableVerify, entrypoint, lab, ticket } from "../fixture.ts";
 
@@ -39,7 +40,7 @@ test("a large blocked backlog cannot starve independent work or cause repeated d
     import { existsSync,statSync } from "node:fs";
     const db = new DatabaseSync(${JSON.stringify(join(f.data, "state.sqlite"))},{readOnly:true});
     db.exec("PRAGMA busy_timeout=5000");
-    const tasks=db.prepare("SELECT count(*) AS n FROM tasks WHERE number>? AND json_extract(document,'$.status')='ready'");
+    const tasks=db.prepare("SELECT count(*) AS n FROM tasks WHERE number>? AND status='ready'");
     const report=${JSON.stringify(join(f.data, "reports", "overview.html"))};
     let previous=0;
     const observe=()=>{
@@ -111,18 +112,22 @@ test("a large blocked backlog cannot starve independent work or cause repeated d
     assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     assert.equal(db.prepare("SELECT count(*) AS n FROM leases").get()?.n, 0);
-    const tasks = db.prepare("SELECT document FROM tasks ORDER BY number").all();
+    const tasks = db.prepare("SELECT * FROM tasks ORDER BY number").all();
     assert.equal(tasks.length, count + active);
     for (const row of tasks) {
-      const task = JSON.parse(String(row.document));
+      const task = hydrateTaskRow(
+        db,
+        String(row.repo),
+        row as unknown as Parameters<typeof hydrateTaskRow>[2],
+      );
       if (task.issue.number <= count) {
         assert.equal(task.status, "waiting", task.message);
         assert.equal(task.version, 0);
         assert.equal(existsSync(task.worktree), false);
       } else {
         assert.equal(task.status, "ready", task.message);
-        assert.equal(task.head, task.verification.head);
-        assert.equal(task.pull.draft, false);
+        assert.equal(task.head, task.verification?.head);
+        assert.equal(task.pull?.draft, false);
       }
     }
   } finally {

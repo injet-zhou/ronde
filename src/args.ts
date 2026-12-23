@@ -48,6 +48,7 @@ export const help = [
   "  ronde audit [N]                       离线核对已留存的检查、规则、审查与验收证据",
   "  ronde history N                       阶段记录和取证目录",
   "  ronde coordinator [N]                 协调中心，查看异常、建议和处置结果",
+  "  ronde daemon status|stop              查询或优雅停止当前仓库的单写入 Daemon",
   "  ronde coordinator --acknowledge 事件号  核对证据后解除该仓库的自动处置暂停",
   "",
   "决策",
@@ -144,6 +145,7 @@ const commands: Record<string, { args: number; max?: number; flags?: string[] }>
   history: { args: 1 },
   audit: { args: 0, max: 1 },
   coordinator: { args: 0, max: 1, flags: ["acknowledge"] },
+  daemon: { args: 1, flags: ["global", "registry"] },
   choose: { args: 2, flags: ["add-minutes", "version"] },
   answer: { args: 2, max: Infinity, flags: ["add-minutes", "version", "question"] },
   revise: { args: 2, flags: ["add-minutes", "version"] },
@@ -254,6 +256,8 @@ export function args(argv: string[]) {
   )
     throw problem("请用 --issue 指定一个任务");
   if (values.registry !== undefined && !values.registry.trim()) throw problem("请指定注册表文件");
+  if (cmd === "daemon" && !["status", "stop"].includes(rest[0]!))
+    throw problem("请使用 daemon status 或 daemon stop");
   if (cmd === "repos") {
     const [operation, name] = rest;
     if (
@@ -305,8 +309,8 @@ export function args(argv: string[]) {
     positive(values.acknowledge);
     if (rest.length) throw problem("请单独指定已核对的暂停事件编号");
   }
-  const id = rest.length ? positive(rest[0]!.replace(/^#/, "")) : 0;
-  const value = rest[1] ?? "";
+  const id = rest.length && cmd !== "daemon" ? positive(rest[0]!.replace(/^#/, "")) : 0;
+  const value = cmd === "daemon" ? rest[0]! : (rest[1] ?? "");
   if (["choose", "depend"].includes(cmd)) positive(value);
   return { command: cmd, id, value, inputs: rest.slice(1), values };
 }

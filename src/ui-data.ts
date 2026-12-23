@@ -367,12 +367,8 @@ export function readTask(p: Project, id: number) {
   } = t;
   return {
     ...present(t),
-    coordination: data.coordination.map(({ diagnostic, retest, ...r }) => ({
+    coordination: data.coordination.map(({ retest, ...r }) => ({
       ...r,
-      diagnostic: diagnostic && {
-        startedAt: diagnostic.startedAt,
-        finishedAt: diagnostic.finishedAt,
-      },
       retest: retest && { head: retest.head, name: retest.name, status: retest.status },
     })),
     issue,
@@ -516,20 +512,9 @@ export function coordinationCenter(p: Project) {
         groups: [],
         tasks: [],
         conflicts: [],
-        improvements: [],
         releases: [],
       };
-    const { records, improvements, ...center } = db.center();
-    return {
-      ...center,
-      improvements: improvements.map(({ status, fault, path, at, reason, hash }) => ({
-        status,
-        fault,
-        path,
-        at,
-        reason,
-        hash,
-      })),
-    };
+    const { records, ...center } = db.center();
+    return center;
   });
 }

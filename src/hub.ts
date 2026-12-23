@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { unwatchFile, watchFile } from "node:fs";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { basename, dirname } from "node:path";
 import { Schema as S } from "effect";
 import type { Project } from "./config.ts";
 import { problem } from "./errors.ts";
@@ -264,7 +265,19 @@ export function hub(file: Registry, manage: boolean, maxWorkers = 10, discover?:
       // A subsequent read reports the error until the registry is repaired.
     }
   };
-  if (typeof file === "string") watchFile(file, { interval: 1000, persistent: false }, changed);
+  let watcher: FSWatcher | undefined;
+  if (typeof file === "string") {
+    const dir = dirname(file);
+    const target = basename(file);
+    if (existsSync(dir)) {
+      watcher = watch(dir, { persistent: false }, (_event, filename) => {
+        if (!filename || String(filename) === target) changed();
+      });
+      watcher.on("error", () => {
+        /* next read will surface any registry issue */
+      });
+    }
+  }
   return {
     instance,
     get key() {
@@ -311,7 +324,7 @@ export function hub(file: Registry, manage: boolean, maxWorkers = 10, discover?:
         throw problem("仓库登记已变更，请重新加载工作台。");
     },
     shutdown() {
-      if (typeof file === "string") unwatchFile(file, changed);
+      watcher?.close();
       registry.shutdown();
     },
     snapshot(ifNoneMatch?: string) {

@@ -4,7 +4,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { setTimeout as wait } from "node:timers/promises";
 import { executionEnvironment } from "./harness.ts";
 import { changesSince } from "./changes.ts";
 import { birth, signalGroup } from "./pids.ts";
@@ -13,6 +12,14 @@ import type { AgentSnapshot } from "./execution.ts";
 import type { McpServer } from "./mcp-policy.ts";
 import type { SessionPolicy } from "./mcp-session.ts";
 import { createCodexSession, ProfileMismatch, settings } from "./driver-settings.ts";
+import { wrapWithSandbox, type SandboxMode } from "./sandbox.ts";
+
+type SandboxOptions = {
+  mode: SandboxMode;
+  worktree: string;
+  writable?: boolean;
+  readOnlyPaths?: readonly string[];
+};
 
 type Command = {
   deadline?: number;
@@ -20,6 +27,7 @@ type Command = {
   env?: Record<string, string>;
   cwd: string;
   timeoutSeconds: number;
+  sandbox?: SandboxOptions;
 };
 export type Job = Command &
   (
@@ -38,24 +46,10 @@ const job = JSON.parse(readFileSync(path("job.json"), "utf8")) as Omit<Job, "age
 const env = executionEnvironment(job.kind, job.env);
 const driver = process.argv[3] as Job["driver"];
 
-// Wait for the parent to commit this supervisor's PID before starting any side effect.
-const gate = path("start-" + process.pid);
-for (let i = 0; !existsSync(gate); i++) {
-  if (i >= 200 || process.ppid === 1) process.exit(1);
-  await wait(25);
-}
-const input = openSync(path("input"), "r");
-const stdout = openSync(path("stdout.log"), "w", 0o600);
-const stderr = openSync(path("stderr.log"), "w", 0o600);
-// Keep socket paths within the short Unix-domain limit on macOS and Linux.
-const scratch =
-  process.platform !== "win32" && job.mcp && Buffer.byteLength(tmpdir()) > 72 ? "/tmp" : tmpdir();
-const temporary =
-  job.mcp || driver === "opencode" ? mkdtempSync(join(scratch, "ronde-session-")) : undefined;
-const tools =
-  job.mcp && temporary ? (await import("./mcp-session.ts")).session(temporary, job.cwd) : undefined;
+// Wait for the parent to commit this supervisor's PID via IPC handshake
+// before starting any side effect (zero polling).
+let terminated = false;
 let child: ChildProcess | undefined;
-let codexSession: string | undefined;
 let error = "";
 let force: NodeJS.Timeout | undefined;
 const stop = (why: string) => {
@@ -68,7 +62,36 @@ const stop = (why: string) => {
     force = setTimeout(() => signalGroup(pid, "SIGKILL"), 2000);
   }
 };
-let terminated = false;
+if (process.send) {
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("start handshake timeout")), 5000);
+    const onStart = (message: unknown) => {
+      if (message === "start") {
+        clearTimeout(timer);
+        process.removeListener("message", onStart);
+        resolve();
+      }
+    };
+    process.on("message", onStart);
+    process.once("disconnect", () => {
+      clearTimeout(timer);
+      reject(Error("parent disconnected before start"));
+    });
+  }).catch(() => process.exit(1));
+} else if (!existsSync(path("start-" + process.pid))) {
+  process.exit(1);
+}
+const input = openSync(path("input"), "r");
+const stdout = openSync(path("stdout.log"), "w", 0o600);
+const stderr = openSync(path("stderr.log"), "w", 0o600);
+// Keep socket paths within the short Unix-domain limit on macOS and Linux.
+const scratch =
+  process.platform !== "win32" && job.mcp && Buffer.byteLength(tmpdir()) > 72 ? "/tmp" : tmpdir();
+const temporary =
+  job.mcp || driver === "opencode" ? mkdtempSync(join(scratch, "ronde-session-")) : undefined;
+const tools =
+  job.mcp && temporary ? (await import("./mcp-session.ts")).session(temporary, job.cwd) : undefined;
+let codexSession: string | undefined;
 const remaining = (job.deadline ?? Infinity) - Date.now();
 const bounded = remaining <= job.timeoutSeconds * 1000;
 const expire = () => stop(bounded ? "持续执行时间已达上限" : "命令超时");
@@ -122,7 +145,20 @@ try {
   if (driver) settings(driver, env, codexSession ?? temporary, tools?.clients ?? {}, job.mcp);
   if (job.deadline !== undefined && Date.now() >= job.deadline) expire();
   if (!error) {
-    const proc = (child = spawn(job.command[0]!, job.command.slice(1), {
+    const launch =
+      job.sandbox && job.kind === "check"
+        ? wrapWithSandbox(job.sandbox.mode, job.command, {
+            worktree: job.sandbox.worktree,
+            writable: job.sandbox.writable ?? true,
+            readOnlyPaths: job.sandbox.readOnlyPaths,
+            env: {
+              ...(job.env ?? {}),
+              GIT_TERMINAL_PROMPT: "0",
+              CI: "true",
+            },
+          }).command
+        : job.command;
+    const proc = (child = spawn(launch[0]!, launch.slice(1), {
       cwd: job.cwd,
       env,
       stdio: [input, stdout, stderr],

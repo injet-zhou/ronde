@@ -19,17 +19,10 @@ const command = S.NonEmptyArray(text.check(S.isPattern(/^[^\0]*$/)));
 const agentSchema = S.Struct({ driver, command, model: S.optionalKey(model) });
 const coordinator = S.Struct({
   mode: S.Literals(["observe", "pilot", "adaptive"]),
-  maxDiagnoses: S.optionalKey(S.Int.check(S.isBetween({ minimum: 0, maximum: 1000 }))),
   maxSeconds: S.optionalKey(S.Int.check(S.isBetween({ minimum: 1, maximum: 31_536_000 }))),
   maxTokens: S.optionalKey(S.Int.check(S.isBetween({ minimum: 1, maximum: 1_000_000_000 }))),
   backoffSeconds: S.optionalKey(positive),
   stallSeconds: S.optionalKey(positive),
-  improvement: S.optionalKey(
-    S.Struct({
-      signature: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)),
-      policy: text,
-    }),
-  ),
   releases: S.optionalKey(
     S.Array(
       S.Struct({
@@ -39,7 +32,6 @@ const coordinator = S.Struct({
       }),
     ),
   ),
-  agent: S.optionalKey(agentSchema),
 });
 const stageSchema = S.Struct({
   driver: S.optionalKey(driver),
@@ -79,6 +71,18 @@ const configSchema = S.Struct({
   featureMap: S.NullOr(text),
   verificationPaths: S.Array(text),
   worktreeRoot: S.optionalKey(text),
+  sandbox: S.optionalKey(S.Literals(["auto", "bwrap", "off"])),
+  strictBaseRevalidation: S.optionalKey(S.Boolean),
+  parallelVerify: S.optionalKey(S.Boolean),
+  ruleApprovalMode: S.optionalKey(S.Literals(["gate", "evidence"])),
+  riskPolicy: S.optionalKey(
+    S.Struct({
+      lowMaxFiles: S.optionalKey(S.Int.check(S.isBetween({ minimum: 0, maximum: 50 }))),
+      lowMaxLines: S.optionalKey(S.Int.check(S.isBetween({ minimum: 0, maximum: 1000 }))),
+      highPaths: S.optionalKey(S.Array(text)),
+      lowFastTrack: S.optionalKey(S.Boolean),
+    }),
+  ),
   remoteChecks: S.Boolean,
   requiredContexts: S.optionalKey(S.Array(text)),
 });
@@ -127,12 +131,6 @@ function readPolicy(raw: unknown, root: string): Config {
   }
   if (policy.mcp) validateCatalog(policy.mcp.servers);
   validateAgentModel(policy.agent);
-  if (policy.coordinator?.agent) validateAgentModel(policy.coordinator.agent);
-  if (
-    policy.coordinator?.improvement &&
-    (!isAbsolute(policy.coordinator.improvement.policy) || policy.coordinator.mode !== "adaptive")
-  )
-    throw problem("独立改进任务要求 adaptive 和预授权策略的绝对路径");
   if (policy.coordinator?.releases?.some((r) => !Number.isFinite(Date.parse(r.at))))
     throw problem("改进发布时间无效");
   for (const stage of agentStage.literals) repositoryAgent(policy, stage);

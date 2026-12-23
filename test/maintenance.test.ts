@@ -71,7 +71,7 @@ test("deleting an assertion is isolated until approval of the exact candidate ev
 });
 
 test("a rule without a confirmed requirement stays out of the task branch", (t) => {
-  const f = lab(t, [ticket(25)], { checks: green });
+  const f = lab(t, [ticket(25)], { checks: green, parallelVerify: false });
   enableVerify(f);
   f.setup(
     worker +
@@ -243,7 +243,7 @@ test("an untracked ignored skill is insufficient for accepting a commit", (t) =>
 });
 
 test("a maintenance report cannot claim coverage for rules absent from the candidate", (t) => {
-  const f = lab(t, [ticket(67)], { checks: green });
+  const f = lab(t, [ticket(67)], { checks: green, parallelVerify: false });
   enableVerify(f);
   const flagged = review.replace("features:[]", 'features:["README"]');
   const phantom = maintenance.replace(/appendFileSync[^;]+;/, "");

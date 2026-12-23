@@ -199,14 +199,14 @@ test("watch handles repeated waves of decisions, repairs, label changes and inde
   const audit = JSON.parse(f.cli("audit", "--json"));
   assert.equal(audit.records, cycles * 12);
   assert.equal(audit.files, cycles * 76);
-  assert.equal(audit.legacyReceipts, 0);
+  assert.equal(audit.ok, true);
   assert.equal(audit.empty + audit.affected, 0);
   const db = new DatabaseSync(join(f.data, "state.sqlite"), { readOnly: true });
   try {
     assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     assert.equal(db.prepare("SELECT count(*) AS count FROM leases").get()?.count, 0);
-    assert.equal(db.prepare("SELECT count(*) AS count FROM versions").get()?.count, cycles * 5);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM task_specs").get()?.count, cycles * 5);
   } finally {
     db.close();
   }

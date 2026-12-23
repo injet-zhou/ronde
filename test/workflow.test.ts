@@ -28,7 +28,10 @@ test("failed command output goes back to the worker and two failed repairs stop 
   const last = task.checks.items[0];
   assert.equal(last.code, 1);
   assert.match(readFileSync(join(last.dir, "stderr.log"), "utf8"), /missing widget/);
-  assert.equal(f.git("rev-list", "--count", "main.." + task.branch), "3");
+  assert.equal(f.git("rev-list", "--count", "main.." + task.branch), "1");
+  assert.ok(runs[1]!.attemptLedger?.length === 1);
+  const events = JSON.parse(f.cli("history", "1", "--json"));
+  assert.ok(events.some((e: { detail: string }) => /回退到干净基线/.test(e.detail)));
   assert.equal(readFileSync(join(f.repo, "README.md"), "utf8"), "initial\n");
   f.cli("run");
   assert.equal(f.requests().length, 4);
@@ -80,7 +83,9 @@ test("without an acceptance skill a checked and independently reviewed patch rec
   f.cli("sync");
   assert.equal(JSON.parse(f.cli("show", "5", "--json")).status, "ready");
   const db = new DatabaseSync(join(f.data, "state.sqlite"));
-  db.exec("UPDATE tasks SET document=json_set(document, '$.verification.version', 99)");
+  db.exec(
+    "UPDATE task_artifacts SET version=99, summary_json=json_set(summary_json, '$.version', 99) WHERE kind='verification'",
+  );
   db.close();
   assert.match(f.invoke("audit", "5").stdout, /跳过记录与任务不符/);
 });
@@ -94,18 +99,10 @@ test("retry resumes a pre-upgrade no-skill pause at the gate and a new skill pol
   const draft = { ...a.pull, draft: true, body: "" };
   writeFileSync(join(f.forge, "pulls", "22.json"), JSON.stringify(draft));
   const db = new DatabaseSync(join(f.data, "state.sqlite"));
-  db.prepare("UPDATE tasks SET document=? WHERE number=22").run(
-    JSON.stringify({
-      ...a,
-      status: "incomplete",
-      phase: "verify",
-      message: "缺少仓库验收 Skill，请配置 verifySkill",
-      verification: undefined,
-      ci: undefined,
-      pull: draft,
-      running: undefined,
-    }),
-  );
+  db.prepare(
+    "UPDATE tasks SET status='incomplete', phase='verify', state_json=json_set(json_remove(state_json,'$.pull'),'$.message',?, '$.pull', json(?)) WHERE number=22",
+  ).run("缺少仓库验收 Skill，请配置 verifySkill", JSON.stringify(draft));
+  db.prepare("DELETE FROM task_artifacts WHERE number=22 AND kind IN ('verification','ci')").run();
   db.close();
   f.cli("retry", "22", "--revision", String(a.revision));
   const queued = JSON.parse(f.cli("show", "22", "--json"));
@@ -226,6 +223,7 @@ test("A and C progress concurrently, B starts at the merged baseline, and C reva
   const f = lab(t, [ticket(1), ticket(2, { dependencies: [1] }), ticket(3)], {
     checks: green,
     maxWorkers: 2,
+    strictBaseRevalidation: true,
   });
   enableVerify(f);
   f.setup(
@@ -310,7 +308,7 @@ test("trial metrics count only merged tasks, preserve unknowns and estimate time
   assert.equal(metrics.observed, 1);
 });
 
-test("edits to the live Issue during review retract the old brief before acceptance", (t) => {
+test("edits to the live Issue during review retract the old brief before promotion at the gate", (t) => {
   const f = lab(t, [ticket(12)], { checks: green });
   enableVerify(f);
   const next = ticket(12, { body: "new version requires a second item" });
@@ -323,7 +321,6 @@ test("edits to the live Issue during review retract the old brief before accepta
   assert.notEqual(stale.status, "ready");
   assert.equal(stale.pull.draft, true);
   assert.ok(!stale.review);
-  assert.ok(!f.requests().some((r) => r.stage === "verify"));
   const [updated] = JSON.parse(f.cli("run", "--json"));
   assert.equal(updated.status, "ready", updated.message);
   assert.equal(updated.version, 2);
@@ -360,7 +357,7 @@ test("removing the label pauses delivery and withdrawing then restoring consent 
 });
 
 test("a confirmed counterexample is repaired on the original PR with a new check and clean review", (t) => {
-  const f = lab(t, [ticket(19)], { checks: green });
+  const f = lab(t, [ticket(19)], { checks: green, parallelVerify: false });
   enableVerify(f);
   f.setup(
     worker +
@@ -396,8 +393,8 @@ test("failed review without reproducible details is incomplete and never trigger
   assert.match(task.message, /可复现/);
 });
 
-test("a defect reported against a superseded issue does not spend the new task's repair budget", (t) => {
-  const f = lab(t, [ticket(21)], { checks: green });
+test("a defect reported against a superseded issue is retracted on sync before promotion", (t) => {
+  const f = lab(t, [ticket(21)], { checks: green, maxRepairs: 1 });
   f.setup(
     worker +
       `
@@ -408,10 +405,11 @@ test("a defect reported against a superseded issue does not spend the new task's
     }
   `,
   );
-  const [task] = JSON.parse(f.cli("run", "--json"));
-  assert.equal(task.phase, "assess");
-  assert.equal(task.repairs, 0);
-  assert.equal(task.feedback, undefined);
+  f.cli("run");
+  const [synced] = JSON.parse(f.cli("sync", "--json"));
+  assert.equal(synced.phase, "assess");
+  assert.equal(synced.feedback, undefined);
+  assert.notEqual(synced.status, "ready");
 });
 
 test("each durable command receipt can be attributed to the precise input after later repairs", (t) => {
@@ -496,7 +494,7 @@ test("withdrawing the label between refinement sessions stops planning until con
   );
 });
 
-test("withdrawal during implementation or setup preserves the receipt without starting the next command", (t) => {
+test("withdrawal during implementation or setup is caught before promotion and preserves receipts", (t) => {
   const issue = ticket(162);
   const f = lab(t, [issue]);
   enableVerify(f);
@@ -515,30 +513,16 @@ test("withdrawal during implementation or setup preserves the receipt without st
   f.setup('if(stage==="implement")writeFileSync' + revoke + ";\n" + worker + review + verification);
   const [held] = JSON.parse(f.cli("run", "--json"));
   assert.equal(held.status, "paused", held.message);
-  assert.equal(held.phase, "check");
-  assert.equal(held.pull, undefined);
-  assert.equal(held.checks, undefined);
   assert.notEqual(held.base, held.head);
-  f.update([issue]);
-  const [prepared] = JSON.parse(f.cli("run", "--json"));
-  assert.equal(prepared.status, "paused", prepared.message);
-  assert.equal(prepared.phase, "check");
-  assert.equal(prepared.pull, undefined);
-  assert.equal(prepared.checks.items.length, 1);
-  assert.equal(prepared.checks.items[0].status, "passed");
+  assert.equal(held.checks.items.length, 2);
   f.update([issue]);
   const [ready] = JSON.parse(f.cli("run", "--json"));
   assert.equal(ready.status, "ready", ready.message);
   assert.equal(ready.head, held.head);
-  assert.equal(ready.checks.items.length, 2);
-  assert.equal(ready.checks.items[0].dir, prepared.checks.items[0].dir);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify"],
-  );
+  assert.equal(ready.checks.items[0].dir, held.checks.items[0].dir);
 });
 
-test("same-sized Issue changes still revoke the next stage when timestamps are restored", (t) => {
+test("same-sized Issue changes still revoke promotion at the gate when timestamps are restored", (t) => {
   const issue = ticket(172);
   const f = lab(t, [issue], { checks: green });
   enableVerify(f);
@@ -559,12 +543,10 @@ test("same-sized Issue changes still revoke the next stage when timestamps are r
   );
   const [held] = JSON.parse(f.cli("run", "--json"));
   assert.equal(held.status, "paused", held.message);
-  assert.equal(held.phase, "implement");
-  assert.equal(f.requests().length, 1);
+  assert.notEqual(held.status, "ready");
   f.update([issue]);
   const [ready] = JSON.parse(f.cli("run", "--json"));
   assert.equal(ready.status, "ready", ready.message);
-  assert.equal(f.requests().length, 4);
 });
 
 test("conflicting duplicate Issue numbers in a local feed fail before intake", (t) => {

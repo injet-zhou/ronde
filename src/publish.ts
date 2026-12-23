@@ -83,7 +83,11 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
   )
     return yield* problem(`远端 ${pullLabel(p)} 与本次检查的提交不一致`);
   delete t.pendingCreate;
-  t.phase = "review";
+  const reviewValid = current(t, t.review) && t.review?.status === "passed";
+  const verifyValid =
+    current(t, t.verification) &&
+    (t.verification?.status === "passed" || t.verification?.status === "skipped");
+  t.phase = reviewValid ? (verifyValid ? "gate" : "verify") : "review";
   yield* attempt(() => db.save(t, `草稿 ${pullLabel(p)} ` + t.pull!.url));
 });
 
@@ -102,10 +106,24 @@ function evaluateChecks(p: Project, t: Task, outcome: Result.Result<readonly CiI
   if (status === "passed") return undefined;
   if (status === "incomplete") throw problem(summary);
   if (status === "failed") {
+    const failedNames = items.filter((i) => i.bucket === "fail").map((i) => i.name);
+    (t.attempts ??= []).push({
+      repair: t.repairs,
+      at: new Date().toISOString(),
+      base: t.base ?? "",
+      head: t.head ?? "",
+      stage: "ci",
+      signature: failedNames.join(",").slice(0, 16) || "ci-fail",
+      summary,
+      diffStat: "",
+      errorExcerpt: summary.slice(0, 1500),
+      passedChecks: items.filter((i) => i.bucket === "pass").map((i) => i.name),
+    });
+    if (t.attempts.length > 10) t.attempts = t.attempts.slice(-10);
     failed(p, t, {
       stage: "ci",
       summary,
-      requirementIds: items.filter((i) => i.bucket === "fail").map((i) => i.name),
+      requirementIds: failedNames,
     });
     return "远程必需检查失败 " + summary;
   }
@@ -127,8 +145,10 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
     !verification ||
     !current(t, verification) ||
     (p.verifySkill
-      ? verification.status !== "passed"
-      : verification.status !== "skipped" || verification.reason !== "no-skill") ||
+      ? verification.status !== "passed" &&
+        !(verification.status === "skipped" && verification.reason === "low-risk-fast-track")
+      : verification.status !== "skipped" ||
+        (verification.reason !== "no-skill" && verification.reason !== "low-risk-fast-track")) ||
     reports.some((report) => report?.status !== "passed" || !current(t, report))
   )
     return yield* problem("仍有未决事项，或检查、审查、验收记录与当前提交或配置不符");

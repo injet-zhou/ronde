@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { existsSync } from "node:fs";
 import { centerText } from "./coordinator-center.ts";
 import { metrics, minutes, record } from "./metrics.ts";
@@ -22,6 +22,7 @@ import { writeBrief, reportWriter } from "./reader.ts";
 import { Store } from "./store.ts";
 import { serveUi, validatePort } from "./ui.ts";
 import { register, registryPath } from "./repositories.ts";
+import { sendDaemon } from "./daemon.ts";
 import { globalRun } from "./global.ts";
 import { WorkerPool } from "./worker-pool.ts";
 import { authorize, mcpText, parseMcp } from "./mcp-policy.ts";
@@ -182,6 +183,19 @@ const main = Effect.gen(function* () {
     servingUi = true;
     return yield* serveUi(project, port, json, { example, manage: example || values.manage });
   }
+  if (command === "daemon" && values.global) {
+    const response = yield* Effect.promise(() =>
+      sendDaemon(dirname(registryPath(values.registry)), {
+        op: value === "stop" ? "stop" : "status",
+      }),
+    );
+    if (!response) {
+      const result = { running: false };
+      return values.json ? JSON.stringify(result) : "Daemon 未运行";
+    }
+    if (!response.ok) return yield* problem(response.error);
+    return JSON.stringify(response);
+  }
   if (values.global) {
     return yield* globalRun(registryPath(values.registry), command, values, stop.signal);
   }
@@ -209,6 +223,17 @@ const main = Effect.gen(function* () {
         );
   }
   const project = command === "demo" ? yield* demo() : yield* attempt(() => load(location()));
+  if (command === "daemon") {
+    const response = yield* Effect.promise(() =>
+      sendDaemon(project.data, { op: value === "stop" ? "stop" : "status" }),
+    );
+    if (!response) {
+      const result = { running: false };
+      return values.json ? JSON.stringify(result) : "Daemon 未运行";
+    }
+    if (!response.ok) return yield* problem(response.error);
+    return values.json ? JSON.stringify(response) : JSON.stringify(response);
+  }
   if (command === "audit") {
     const report = yield* auditArchive(project, id);
     if (!report.ok) process.exitCode = 1;

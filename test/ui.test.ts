@@ -420,7 +420,7 @@ test("a detached attempt is rechecked without constantly retransmitting an other
     // process remains to update the event cursor when the receipt arrives.
     const pending = JSON.stringify({ dir: f.root, kind: "agent", key: "test" });
     db.prepare(
-      "UPDATE tasks SET document=json_set(document,'$.pending',json(?)) WHERE repo=? AND number=9",
+      "UPDATE tasks SET has_pending=1, state_json=json_set(state_json,'$.pending',json(?)) WHERE repo=? AND number=9",
     ).run(pending, project.repo);
     const read = queueReader(project);
     const before = read();

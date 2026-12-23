@@ -15,11 +15,10 @@ import { changesSince } from "./changes.ts";
 import { agentStage } from "./execution.ts";
 import { executablePath, executionEnvironment } from "./harness.ts";
 import type { Project } from "./config.ts";
-import { attempt, problem } from "./errors.ts";
+import { attempt, problem, type Problem } from "./errors.ts";
 import {
   checksum,
   digest,
-  digestText,
   jsonText,
   readText,
   writeJson,
@@ -28,7 +27,6 @@ import {
 import { abandonPending, autonomous, setIntent, type Task } from "./model.ts";
 import { runProcess } from "./process.ts";
 import { StepControl } from "./step-control.ts";
-import type { ImprovementWorker } from "./guardian.ts";
 import type { Job } from "./runner.ts";
 import { secretNames, validCalls, type McpServer } from "./mcp-policy.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -53,6 +51,32 @@ const receiptSchema = Schema.Struct({
   terminated: Schema.optionalKey(Schema.Literal(true)),
   expired: Schema.optionalKey(Schema.Literal(true)),
 });
+
+export function runKey(parts: {
+  repo: string;
+  issue: number;
+  stage: string;
+  version: number;
+  base: string | undefined;
+  head: string | undefined;
+  repair: number;
+  driver: string | undefined;
+  model: string | undefined;
+  checkName?: string;
+}) {
+  return digest([
+    parts.repo,
+    parts.issue,
+    parts.stage,
+    parts.version,
+    parts.base ?? null,
+    parts.head ?? null,
+    parts.repair,
+    parts.driver ?? null,
+    parts.model ?? null,
+    ...(parts.checkName ? [parts.checkName] : []),
+  ]);
+}
 
 // The dispatch key uses portable file names. Only the recorded Codex
 // invocation expands the two output paths into the evidence directory.
@@ -80,52 +104,6 @@ async function readReceipt(dir: string, key: string) {
     throw new Error("执行输出已变更");
   return result;
 }
-
-// Normal improvements use the existing PID handshake, output sealing and
-// supervisor. The directory and job are independent of any Issue lease.
-export const runImprovementWorker: ImprovementWorker = async ({
-  root,
-  command,
-  input,
-  revision,
-  until,
-}) => {
-  const dir = join(root, "worker");
-  mkdirSync(dir, { mode: 0o700 });
-  const job = {
-    kind: "check",
-    command,
-    cwd: root,
-    timeoutSeconds: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
-    deadline: until,
-    stage: "improve",
-    head: revision,
-  };
-  const key = digest([job, input]);
-  const descriptor = jsonText({ ...job, key });
-  writePrivate(join(dir, "job.json"), descriptor);
-  writePrivate(join(dir, "input"), input);
-  const launched = await Effect.runPromise(
-    runProcess([process.execPath, runner, dir], {
-      cwd: dir,
-      timeoutMs: job.timeoutSeconds * 1000 + 5000,
-      env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent", RONDE_REPAIR_GUARD: "1" },
-      onSpawn: (pid) => writeFileSync(join(dir, "start-" + pid), "", { flag: "wx", mode: 0o600 }),
-    }),
-  );
-  if (
-    launched.code !== 0 ||
-    readText(join(dir, "job.json")) !== descriptor ||
-    readText(join(dir, "input")) !== input
-  )
-    throw problem("无法核对普通改进任务");
-  const exit = await readReceipt(dir, key);
-  return {
-    key,
-    receipt: await checksum(join(dir, "exit.json")),
-    ok: exit.code === 0 && !exit.signal && !exit.error,
-  };
-};
 
 export async function verifiedExit(t: Task, dir: string, key: string) {
   const receipt = join(dir, "exit.json");
@@ -205,6 +183,61 @@ export function executionStarted(t: Task) {
   }
 }
 
+export const spawnSupervised = Effect.fn("jobs.spawnSupervised")(function* (
+  t: Task,
+  dir: string,
+  driver: string | undefined,
+  timeoutSeconds: number,
+  options?: {
+    stdin?: string;
+    track?: boolean;
+    signal?: AbortSignal;
+  },
+) {
+  const db = yield* Store;
+  const control = yield* StepControl;
+  const number = t.issue.number;
+  const track = options?.track !== false;
+  const signal = options?.signal;
+  let ipcChild: import("node:child_process").ChildProcess | undefined;
+  yield* Effect.acquireUseRelease(
+    attempt(() => openSync(join(dir, "supervisor.log"), "a", 0o600)),
+    (outputFd) => {
+      const proc = runProcess([process.execPath, runner, dir, ...(driver ? [driver] : [])], {
+        cwd: dir,
+        input: options?.stdin,
+        outputFd,
+        timeoutMs: timeoutSeconds * 1000 + 10000,
+        onIpc: (child) => {
+          ipcChild = child;
+          if (track) control?.track(t, dir, child);
+        },
+        onSpawn: (pid) => {
+          if (db.stopped(t)) throw problem("用户已暂停派发");
+          if (track) db.attach(number, pid);
+          writeFileSync(join(dir, "start-" + pid), "", { flag: "wx", mode: 0o600 });
+          if (ipcChild?.connected) ipcChild.send("start", () => {});
+        },
+      });
+      if (!signal) return proc;
+      return Effect.raceFirst(
+        proc,
+        Effect.callback<never, Problem>((resume) => {
+          const onAbort = () => resume(Effect.fail(problem("并行验证已提前取消")));
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+          return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+        }),
+      );
+    },
+    (fd) =>
+      Effect.sync(() => {
+        closeSync(fd);
+        if (track) db.attach(number, 0);
+      }),
+  );
+});
+
 export const execute = Effect.fn("jobs.execute")(function* (
   p: Project,
   t: Task,
@@ -214,27 +247,20 @@ export const execute = Effect.fn("jobs.execute")(function* (
     schema,
     checkName,
     servers,
-    questionIds,
-    coverageHint,
   }: {
     schema?: unknown;
     checkName?: string;
     servers?: McpServer[];
-    questionIds?: true;
-    coverageHint?: true;
   },
 ) {
   const db = yield* Store;
   const number = t.issue.number;
-  const { agent, ...legacy } = request;
+  const agent = request.agent;
   const driver = agent?.driver;
   const pending = t.pending;
   const prior = pending && t.agentRuns?.find((run) => run.dir === pending.dir);
-  // Older pending jobs have no snapshot. Rebuild exactly their original
-  // bytes and key, and never synthesize historical provenance for them.
-  const oldFormat = !!pending && !t.agentRuns && !t.execution;
   const limit = pending ? pending.deadline : deadline(p, t);
-  const job = oldFormat ? legacy : limit === undefined ? request : { ...request, deadline: limit };
+  const job = limit === undefined ? request : { ...request, deadline: limit };
   const repair = t.repairs + (t.phase === "implement" && t.feedback ? 1 : 0);
   const meta = {
     repo: repositoryKey(p),
@@ -244,9 +270,20 @@ export const execute = Effect.fn("jobs.execute")(function* (
     base: t.base,
     head: t.head,
     repairs: t.repairs,
-    ...(agent && !oldFormat ? { repair } : {}),
+    ...(agent ? { repair } : {}),
   };
-  const key = digest([job, input, schema, meta]);
+  const key = runKey({
+    repo: meta.repo,
+    issue: number,
+    stage: t.phase,
+    version: t.version,
+    base: t.base,
+    head: t.head,
+    repair,
+    driver,
+    model: agent?.model ?? undefined,
+    checkName,
+  });
   const resuming = !!t.pending;
   const record = (path: string) => ({
     ...job,
@@ -265,24 +302,20 @@ export const execute = Effect.fn("jobs.execute")(function* (
     if (pending) {
       const { dir } = pending;
       try {
-        const expected = jsonText(record(dir));
         if (
           pending.key !== key ||
           pending.kind !== job.kind ||
-          (pending.driver !== undefined && pending.driver !== driver) ||
-          (agent && !oldFormat && !prior) ||
+          pending.driver !== driver ||
+          (agent && !prior) ||
           (prior &&
             (prior.key !== key ||
               prior.stage !== t.phase ||
               prior.version !== t.version ||
               prior.repair !== repair ||
-              !isDeepStrictEqual(prior.agent, agent) ||
-              prior.jobHash !== digestText(expected))) ||
-          readText(join(dir, "job.json")) !== expected ||
-          readText(join(dir, "input")) !== input ||
-          (schema && readText(join(dir, "schema.json")) !== jsonText(schema))
+              prior.agent.driver !== agent?.driver ||
+              prior.agent.model !== agent?.model))
         )
-          throw new Error("输入已失效");
+          throw new Error("执行语义键不匹配");
       } catch (e) {
         throw invalid(dir, e);
       }
@@ -314,16 +347,10 @@ export const execute = Effect.fn("jobs.execute")(function* (
         repair,
         dir: path,
         key,
-        jobHash: digestText(descriptor),
         agent,
       });
     }
     t.pending = {
-      questionIds,
-      coverageHint,
-      ...(agent && ["implement", "maintain", "review", "verify"].includes(t.phase)
-        ? { stageGuidance: true as const }
-        : {}),
       dir: path,
       key,
       kind: job.kind,
@@ -361,34 +388,18 @@ export const execute = Effect.fn("jobs.execute")(function* (
     }
     if (yield* attempt(() => db.stopped(t))) return yield* problem("用户已暂停派发，保留执行记录");
     if (resuming) yield* attempt(() => db.assertStep(t, true));
-    const control = yield* StepControl;
-    yield* Effect.acquireUseRelease(
-      attempt(() => openSync(join(dir, "supervisor.log"), "a", 0o600)),
-      (outputFd) =>
-        // Older off-mode descriptors carry the driver only in the pending lease.
-        runProcess([process.execPath, runner, dir, ...(driver ? [driver] : [])], {
-          cwd: dir,
-          input:
-            job.mcp && servers
-              ? JSON.stringify({
-                  servers,
-                  secrets: Object.fromEntries(
-                    servers.flatMap(secretNames).map((name) => [name, process.env[name]]),
-                  ),
-                })
-              : undefined,
-          outputFd,
-          timeoutMs: job.timeoutSeconds * 1000 + 10000,
-          onIpc: control && ((child) => control.track(t, dir, child)),
-          onSpawn: (pid) => {
-            if (db.stopped(t)) throw problem("用户已暂停派发");
-            db.attach(number, pid);
-            writeFileSync(join(dir, "start-" + pid), "", { flag: "wx", mode: 0o600 });
-          },
-        }),
-      (fd) => Effect.sync(() => closeSync(fd)),
-    );
-    yield* attempt(() => db.attach(number, 0));
+    yield* spawnSupervised(t, dir, driver, job.timeoutSeconds, {
+      stdin:
+        job.mcp && servers
+          ? JSON.stringify({
+              servers,
+              secrets: Object.fromEntries(
+                servers.flatMap(secretNames).map((name) => [name, process.env[name]]),
+              ),
+            })
+          : undefined,
+      track: true,
+    });
   }
   const exit = yield* Effect.tryPromise({
     try: () => verifiedExit(t, dir, key),

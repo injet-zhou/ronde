@@ -19,22 +19,23 @@ flowchart TD
   W --> K[必需检查]
   W -- 需要修改受保护的规则 --> X
   K --> P[创建或更新草稿 PR 或 MR]
-  P --> R[独立 interrogate 审查]
+  P --> R[并行: 独立审查]
+  P --> V[并行: 独立验收]
   R --> M{需维护验证覆盖}
-  M -- 是 --> X[核对规则及人工审批]
+  M -- 是 --> X[核对规则与断言不变性]
   X -- 有新提交 --> K
-  M -- 否 --> E{已配置验收 Skill}
+  M -- 否 --> E{已配置验收 Skill 且未走快速通道}
   X -- 无新提交 --> E
-  E -- 是 --> V[独立验收]
+  E -- 是 --> V
   E -- 否 --> J[记录跳过原因]
   J --> G[核对远端检查与版本]
   V --> G
   G --> Y[待人工合并]
   Y -- 远端确认合入 --> Z[完成]
   Y -- 版本或提交变化 --> Q
-  R -- 已证实缺陷 --> W
+  R -- 已证实缺陷并取消验收 --> W
   K -- 检查失败 --> W
-  V -- 已证实缺陷 --> W
+  V -- 已证实缺陷并取消审查 --> W
 ```
 
 图中省略了环境缺失时的暂停和超出修复预算后的人工处理。只需改验证规则时，Worker 留下干净目录，维护会话在独立目录生成提交。如果同时涉及产品和规则，先记录 Worker 的实现，再处理规则。若 Worker 或外部提交已经改动受保护的验证文件，会在检查及推送前先核对这些变更。
@@ -50,17 +51,19 @@ flowchart TD
 | `src/cli.ts`、`args.ts`、`output.ts`、`presentation.ts`                          | 命令、进程信号、终端和 JSON 输出                                    |
 | `src/ui.ts`、`ui-data.ts`、`ui-actions.ts`                                       | 本机 HTTP 服务、只读队列和详情、受限的管理操作                      |
 | `assets/ui/workspace.js`、`queue.js`、`inspector.js`、`markdown.js`、`dialogs.js`、`monitor.js` | 单仓库工作台、执行阶段、决策、运行概览和复盘                        |
-| `src/engine.ts`                                                                  | Effect 并发任务、阶段转换、轮询与优雅退出                           |
-| `src/store.ts`                                                                   | 实现 `Store` 服务。SQLite WAL、事务、版本、事件、进程锁和修订号     |
+| `src/engine.ts`、`daemon.ts`                                                     | Effect 并发任务、单写入 Unix Socket 控制面、进程内事件总线与优雅退出 |
+| `src/model.ts`、`state-machine.ts`                                               | 任务模型、`TaskState` 投影与 `reconcile` 事件转换（`IssueEdited`/`DependenciesChanged`/`BaseChanged`） |
+| `src/store.ts`                                                                   | Schema v2 冷热分离 SQLite（`tasks` 热表 + 缓存读取与脏写回的 `task_specs`/`task_runs`/`task_artifacts`） |
 | `src/forge.ts`、`hosting.ts`、`remote-snapshot.ts`                               | Forge 服务、本机演示、站点与仓库标识、远端依赖和合并状态            |
 | `src/github.ts`、`gitlab*.ts`                                                    | GitHub GraphQL 和 REST、GitLab REST v4 的 Issue、草稿、流水线和 Job |
-| `src/sync.ts`、`reconcile.ts`、`dependencies.ts`                                 | 识别输入变化、计算阻塞链和撤销过期结论                              |
+| `src/sync.ts`、`reconcile.ts`、`base-invalidation.ts`、`dependencies.ts`         | 识别输入变化、增量基线失效（`git merge-tree`）、阻塞链与过期撤销    |
 | `src/git.ts`、`index-files.ts`                                                   | 核对远端、维护工作目录、同步基线、提交和保护远端引用                |
-| `src/agent.ts`、`harness.ts`、`protocol.ts`、`usage.ts`                          | 按阶段选择驱动、独立会话、严格解码与逐轮用量                        |
+| `src/agent.ts`、`harness.ts`、`sandbox.ts`、`protocol.ts`、`usage.ts`            | 驱动路由、`bwrap` 隔离沙箱、受限命令闭环、严格解码与逐轮用量        |
 | `src/file-tools.ts`、`pi-paths.ts`、`opencode-paths/`                            | 两种 CLI 的文件权限检查                                             |
-| `src/jobs.ts`、`runner.ts`、`process.ts`                                         | 登记 PID、启动握手、超时、日志和中断恢复                            |
+| `src/jobs.ts`、`runner.ts`、`process.ts`                                         | 语义幂等键 `runKey`、IPC 启动握手、PID 监管、超时与原子 `exit.json` |
 | `src/planning.ts`、`sources.ts`、`samples.ts`、`skills.ts`                       | 三类任务分流、Skill 解析、版本和人工决定                            |
-| `src/work.ts`、`review.ts`、`maintenance.ts`、`rules.ts`                         | 实现、检查、审查、验收、验证规则候选和审批                          |
+| `src/work.ts`、`review.ts`、`parallel-verify.ts`、`risk.ts`                      | 实现与修复记忆、风险分层、并行审查与验收（缺陷早停取消）            |
+| `src/maintenance.ts`、`rules.ts`、`invariants.ts`、`conflict-scheduler.ts`       | 规则候选、旧断言不变性/新断言反证检验、冲突感知任务调度             |
 | `src/publish.ts`、`ci.ts`、`withdraw.ts`、`report.ts`                            | 草稿 PR 或 MR、证据区块、就绪条件与远端回读                         |
 | `src/changes.ts`、`evidence.ts`、`audit.ts`、`files.ts`                          | 核对工作目录内容、证据摘要与原子写入                                |
 | `src/html.ts`、`reader.ts`、`assets/`                                            | 生成同页样例和离线工作队列                                          |
@@ -92,23 +95,23 @@ flowchart TD
 
 ## 持久化不变量
 
-1. `tasks` 的主键是仓库和 Issue 编号。GitLab 仓库标识包含规范化站点和命名空间路径，隔离不同实例上的同名项目。GitHub 和本地记录沿用原主键。领取、修订检查和进程锁变更都在短 SQLite 事务中执行。外部命令不会持有写事务。
-2. `leases` 区分状态核对和 Worker 领取。调度器共享并发上限。领取前检查进程及其子进程是否仍存活。Linux 还核对进程启动标记。不会仅凭经过一段时间就回收活跃任务。领取时仍会核对处理标签。当前进程未同步过最新修订的任务，以及同一轮中等到空位才开始的后续任务会再次核对标签、依赖和最新基线，然后再创建工作目录。
-3. `versions` 保留历次说明。`events` 为阶段记录，执行目录中的输入、输出、错误和报告另行持久化。`tasks` 的修订号阻止旧写入覆盖新状态。调度和单项核对使用部分索引只读取所需的编号、人工依赖和已确认合并，避免在每个阶段重复载入其他任务的完整报告。
-4. 每次 Agent 或检查运行先记录输入指纹和目录，再登记监督进程 PID，完成握手后才启动命令。完整退出记录通过原子重命名写入。恢复时验证命令、输入、Schema、任务绑定和各输出文件摘要。写入型会话另核对相对初始 SHA 变更的文件路径、内容和可执行位。启动后无法确认结果时暂停。
-5. 检查、审查、验收及未配置 Skill 时的跳过记录都绑定 `(version, base, head)`。人工候选审批另绑定验证策略、维护会话、候选提交与补丁。行为差异与规则树未改变时复用维护核对。产生新提交会使旧检查和审查失效。
-6. 发布前检查完整的草稿身份，使用已有编号或同库来源分支与正文标识找回 PR 或 MR。同一轮同步通过 `Effect.cached` 共享当轮的远端检查策略。发布前后独立读取必需检查、Issue、合并请求和基线并核对证据。有变化时尝试撤回。撤回草稿期间新读到的源分支提交 也会触发复核。遇到远端回退，保留本地和远端各自提交，暂停等待人工处理。远端状态在两次轮询之间仍可能改变，实际合并应使用仓库自身的保护规则。Ronde 从不调用合并接口。
-7. `reports/overview.html` 是只读快照。队列有变、归档任务更新试运行数据或远端同步中断与恢复时原子替换。`sync_state` 独立记录上次成功同步和本次故障开始的时间，避免全局查询失败改写单个任务的既有证据。`--active` 只加载未完成任务的完整文档，已合并任务只投影统计字段。报告内使用随机 nonce 和内容安全策略，样例作为图像展示。复制用户输入时按 POSIX Shell 单引号规则转义。
+1. SQLite 直接采用 Schema v2（`PRAGMA user_version = 2`），不兼容旧版表结构。`tasks` 表仅保存热调度列（`repo`、`number`、`revision`、`state_kind`、`status`、`phase`、`intent_mode`、`version`、`base`、`head`、`branch`、`pull_*`、`has_spec` 等）与紧凑的 `state_json`；大体积冷数据（含 `attempts`）拆入 `task_specs`、`task_runs` 与 `task_artifacts`。`hydrateTaskRow` 使用 `WeakMap` 缓存预编译语句，`persistCold` 按 revision+摘要脏写回，`claimNext` 仅读热列与批量 `scope`。
+2. `leases` 区分状态核对和 Worker 领取。调度器通过 `conflict-scheduler.ts` 结合 `spec.scope` 与 `integration_order` 真实 `git merge-tree` 冲突避让重叠任务。`run --watch` 持有 `daemon.lock` 硬锁拒绝双开并托管 `daemon.sock` 控制面（供 `ronde daemon status|stop` 使用）；单次 CLI 与工作台仍经 SQLite WAL + `leases` 事务锁跨进程仲裁。
+3. 每次 Agent 或检查运行生成语义幂等键 `runKey = hash(repo, issue, stage, version, base, head, repair, driver, model)`，登记监督进程 PID 并完成 IPC `"start"` 握手后启动命令。完整退出记录通过原子重命名写入 `exit.json`。恢复时校验 `runKey`、`exit.json` 和输出文件摘要，不再对 `job.json`/`input`/`schema.json` 做逐字节重放对比。
+4. 检查、审查、验收及未配置 Skill/低风险快速通道的跳过记录均绑定 `(version, base, head)`。基线前进时，`base-invalidation.ts` 先核对 `git merge-base --is-ancestor`（拒绝重写基线），再在临时对象目录执行 `git merge-tree --write-tree` 并检查路径交集；无冲突且无语义交集时保留 LLM `review`/`verification`（记录 `reboundFrom` / `reboundFromHead`），暂撤就绪态并仅重跑确定性 `checks`（`strictBaseRevalidation: true` 可切回全量重审）。
+5. 沙箱模块 `src/sandbox.ts` 在 Linux 上默认使用 `/usr/bin/bwrap` 隔离 `checks` 命令（独立网络/IPC 命名空间、仅挂载当前 Worktree 可写、屏蔽敏感路径与环境变量）。不可用环境显式降级为 `env-only` 并在 `doctor` 中报告。由于 Agent CLI 需联网访问模型 API 且 `runner.ts` 当前仅包裹 `checks`，Pi/OpenCode 严格保持仅文件工具（不开放宿主机 `bash`）。
+6. `src/invariants.ts` 在临时分离 Worktree 中只读链接主 Worktree 的 `node_modules`（缺失依赖时降级为 `environmentMissing`，不误报旧断言失败），执行旧断言不变性与新断言反证检验（仅针对被 `checks` 实际执行的测试文件）。旧断言通过且新测试能复现失败即自动放行；新测试未在 `base` 复现失败或存在风险改动时进入审批，`ruleApprovalMode: "evidence"` 在 PR 正文显著渲染合并前人工确认告警。
+7. 发布前检查完整的草稿身份，使用已有编号或同库来源分支与正文标识找回 PR 或 MR。`parallelVerify`（默认开启）先完成 `publish`（触发远端 CI 与草稿持久化，并复核实时 Issue/标签），再复用 `jobs.ts` 的 `spawnSupervised` 与 `deadline(p, t)` 并行运行 `review` 与 `verify`，任一 lane 发现已证实缺陷即通过 `AbortSignal` 提前取消另一在途会话（且始终记录已完成 `verify` 的 Token 用量）。Ronde 从不调用合并接口。
+8. `reports/overview.html` 是只读快照，`sync_state` 独立记录上次成功同步时间。修复循环记录 `check`/`review`/`verify`/`ci` 的 `AttemptRecord`（存入冷表 `task_artifacts`），通过 `structuredExcerpt()` 保留头部报错、失败用例与尾部摘要，并在连续相同失败或 A-B-A 震荡时回退到通过检查数最多且最新的干净检查点（或 `base`）。
 
-## 协调与改进
+## 协调与恢复
 
-[协调器](coordinator.md)通过 `Task.intent` 记录单项授权，故障数据保存在单独的 SQLite 表中。`coordination.ts` 负责识别故障、比较输入与反例、选择有限动作并核对预算。`coordination-store.ts` 通过 `Ledger` 复用事务，以仓库、Issue、触发事件去重。`coordinator-agent.ts` 在事务和任务租约之外执行只读诊断。返回时重新检查意图、修订、说明、基线、HEAD 和策略。只接受有限枚举，用户答复、暂停和配置变更可使旧建议失效。
+[协调器](coordinator.md)通过 `Task.intent` 记录单项授权，故障数据保存在单独的 SQLite 表中。`coordination.ts` 负责识别故障、比较输入与反例、选择有限动作并核对预算。`coordination-store.ts` 通过 `Ledger` 复用事务，以仓库、Issue、触发事件去重。v2 已移除独立的 `guardian` 自愈子系统与空壳 `coordinator-agent` LLM 诊断器，改为纯确定性本地证据校验：
 
-1. 保存任务和触发事件时一并写入协调记录。记录自身不创建异常。启动和轮询时先检查可派发任务的记录与动作索引，再区分存活进程、退出回执和中断。
-2. 到期动作按事件顺序进入原派发入口。事务中重新计算决策并比对绑定和剩余预算，生成唯一动作号，将其与派发事件、任务修订和租约一起提交。`pending` 的派发指纹及进程握手仍是重启后核对执行结果的依据。
-3. 处理新事件时，把实际结果、用量差和时间记入原动作，`coordination_actions` 另存派发与结果的事件引用。定向复测保留独立证据，交付门槛只认完整检查和要求的各阶段结果。`coordination-audit.ts` 离线核对两边的引用及任务绑定。证据失配时，`coordination_stop` 暂停本仓库的自动处置。
-4. `coordinator-center.ts` 按故障聚合事件并核对期间的人工操作。`integration-order.ts` 在临时 Git 对象目录探测冲突。`scheduler.json` 由常驻调度器写入，独立于 SQLite。
-5. 普通改进任务在源任务租约释放后另占名额，使用进程监管和独立回执。`guardian.ts` 为独立启动入口，仅依赖 Node 内置模块，选择 OpenCode 时加载独立适配器。外部处置使用私有目录、原子领取和独立告警，不能向生产任务库写入。两条路径均限制在隔离副本中生成、验证和审查正反补丁，发布保留给维护者。
+1. 保存任务和触发事件时一并写入协调记录。启动和轮询时先检查可派发任务的记录与动作索引，再区分存活进程、退出回执和中断。
+2. 到期动作按事件顺序进入原派发入口。事务中重新计算决策并比对绑定和剩余预算，生成唯一动作号，将其与派发事件、任务修订和租约一起提交。
+3. 未知故障由 `engine.ts` 的 `verifyUnknownEvidence()` 直接调用 `mismatch()` 执行确定性本地摘要校验。仅当实际检测到证据失配时才写入 `coordination_stop` 暂停自动处置。
+4. `coordinator-center.ts` 按故障聚合事件并核对期间的人工操作。`integration-order.ts` 与 `conflict-scheduler.ts` 在临时 Git 对象目录探测冲突并错峰排程。
 
 ## 验证方式
 

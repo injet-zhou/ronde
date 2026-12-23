@@ -167,9 +167,9 @@ test(
     const merged = await cli("sync");
     assert.equal(merged.status, "done", merged.message);
     assert.equal(merged.pull?.number, 42);
-    const audited = await json<{ ok: boolean; empty: number; legacyReceipts: number }>("audit");
+    const audited = await json<{ ok: boolean; empty: number }>("audit");
     assert.equal(audited.ok, true);
-    assert.equal(audited.empty + audited.legacyReceipts, 0);
+    assert.equal(audited.empty, 0);
     assert.equal(row.created, 1);
     if (provider) {
       assert.equal(merged.mergeWarning, undefined);

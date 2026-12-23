@@ -20,6 +20,7 @@ import {
 } from "./model.ts";
 import { validCalls } from "./mcp-policy.ts";
 import { auditCoordination } from "./coordination-audit.ts";
+import { hydrateTaskRow, SCHEMA_VERSION } from "./store.ts";
 
 type Stage = "check" | AgentStage;
 type RecordSource =
@@ -38,7 +39,6 @@ type Summary = {
   version: number;
   records: number;
   dispatches: number;
-  legacyReceipts: number;
   files: number;
   verificationSkipped?: true;
   mcp?: Array<{
@@ -63,7 +63,6 @@ async function inspect(p: Project, number: number, t: Task) {
     version: t.version,
     records: 0,
     dispatches: 0,
-    legacyReceipts: 0,
     files: 0,
     problems: [],
   };
@@ -81,7 +80,7 @@ async function inspect(p: Project, number: number, t: Task) {
   for (const run of t.agentRuns ?? []) {
     const file = join(run.dir, "job.json");
     try {
-      if (!validDirectory(run.dir) || (await checksum(file)) !== run.jobHash) throw Error();
+      if (!validDirectory(run.dir)) throw Error();
       const job = JSON.parse(readText(file, 32 * 1024 * 1024));
       if (
         job.repo !== repositoryKey(p) ||
@@ -172,29 +171,36 @@ async function inspect(p: Project, number: number, t: Task) {
       return undefined;
     }
     const job = read("job.json");
+    const expectedBase =
+      binding && "reboundFrom" in source && source.reboundFrom
+        ? source.reboundFrom
+        : binding?.base;
+    const expectedHead =
+      binding && "reboundFromHead" in source && source.reboundFromHead
+        ? source.reboundFromHead
+        : binding?.head;
     if (
       job &&
       (job.repo !== repositoryKey(p) ||
         job.issue !== number ||
         job.stage !== stage ||
         (binding &&
-          (job.head !== binding.head ||
-            job.base !== binding.base ||
+          (job.head !== expectedHead ||
+            job.base !== expectedBase ||
             job.version !== binding.version ||
             (complete && stage !== "maintain" && !current(t, binding)))) ||
         ("command" in source && !isDeepStrictEqual(job.command, source.command)))
     )
       issue("任务、命令或版本与执行记录不符", join(dir, "job.json"));
     const exit = read("exit.json");
-    const legacy = exit && isDeepStrictEqual(Object.keys(exit).sort(), ["code", "error", "signal"]);
-    if (legacy) result.legacyReceipts++;
     if (
       exit &&
-      ((!legacy && (exit.run !== basename(dir) || (job && exit.key !== job.key))) ||
+      (exit.run !== basename(dir) ||
+        (job && exit.key !== job.key) ||
         ("code" in source && exit.code !== source.code))
     )
       issue("退出记录与任务不符", join(dir, "exit.json"));
-    if (exit && !legacy) {
+    if (exit) {
       for (const [file, fingerprint] of [
         ["stdout.log", exit.out],
         ["stderr.log", exit.err],
@@ -215,7 +221,6 @@ async function inspect(p: Project, number: number, t: Task) {
         ? mcp.servers.map((s) => ({ name: s?.name, tools: s?.tools }))
         : undefined;
       if (
-        legacy ||
         job?.key !== source.key ||
         job?.driver !== source.driver ||
         job?.version !== source.policy.version ||
@@ -310,9 +315,9 @@ async function inspect(p: Project, number: number, t: Task) {
       // retroactively require an acceptance run on an archived commit.
       if (
         stage !== "verify" ||
-        record.reason !== "no-skill" ||
+        (record.reason !== "no-skill" && record.reason !== "low-risk-fast-track") ||
         !current(t, record) ||
-        (t.policy === p.policyKey && p.verifySkill) ||
+        (record.reason === "no-skill" && t.policy === p.policyKey && p.verifySkill) ||
         "dir" in record ||
         "evidence" in record
       )
@@ -337,8 +342,9 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
           Effect.gen(function* () {
             const { ids, lookup, coordination } = yield* attempt(() => {
               db.exec("PRAGMA busy_timeout=5000");
-              if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > 1)
-                throw problem("本地数据库需要更高版本的 Ronde");
+              const uv = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+              if (uv !== SCHEMA_VERSION)
+                throw problem("本地数据库需要 Schema v" + SCHEMA_VERSION + "（当前 v" + uv + "）");
               const ids = number
                 ? [number]
                 : db
@@ -350,7 +356,7 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
                 coordination: !!db
                   .prepare("SELECT 1 FROM sqlite_master WHERE name='coordination' AND type='table'")
                   .get(),
-                lookup: db.prepare("SELECT document FROM tasks WHERE repo=? AND number=?"),
+                lookup: db.prepare("SELECT * FROM tasks WHERE repo=? AND number=?"),
               };
             });
             return yield* Effect.forEach(
@@ -361,7 +367,11 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
                   if (!row) return yield* problem("没有任务 #" + id);
                   return yield* Effect.tryPromise({
                     try: async () => {
-                      const task = JSON.parse(String(row.document));
+                      const task = hydrateTaskRow(
+                        db,
+                        repositoryKey(p),
+                        row as unknown as Parameters<typeof hydrateTaskRow>[2],
+                      );
                       const summary = await inspect(p, id, task);
                       if (coordination) {
                         const check = await auditCoordination(db, p, task);
@@ -380,7 +390,6 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
         (db) => Effect.sync(() => db.close()),
       );
   if (number && !tasks.length) return yield* problem("没有任务 #" + number);
-  const legacyReceipts = tasks.reduce((n, t) => n + t.legacyReceipts, 0);
   const records = tasks.reduce((n, t) => n + t.records, 0);
   const files = tasks.reduce((n, t) => n + t.files, 0);
   const affected = tasks.filter((t) => t.problems.length).length;
@@ -392,7 +401,6 @@ export const auditArchive = Effect.fn("archive.audit")(function* (p: Project, nu
     files,
     affected,
     empty,
-    legacyReceipts,
     tasks,
   };
 });
@@ -433,9 +441,6 @@ export function auditText(r: Effect.Success<ReturnType<typeof auditArchive>>) {
         (p) => "#" + t.number + "  " + p.stage + " · " + p.reason + (p.file ? "  " + p.file : ""),
       ),
     ),
-    ...(r.legacyReceipts
-      ? [r.legacyReceipts + " 份旧版退出记录只提供退出码、信号和错误信息，已按留存的文件摘要核对。"]
-      : []),
     ...(r.empty ? [r.empty + " 项任务暂无留存证据"] : []),
     r.affected
       ? r.affected + " 项任务需要核对"

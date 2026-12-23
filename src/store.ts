@@ -8,12 +8,15 @@ import type { Project } from "./config.ts";
 import { setExecution, changeText, type ExecutionChange } from "./execution.ts";
 import { authorize, mcpText, setGrant, type McpRequest } from "./mcp-policy.ts";
 import { attempt, problem } from "./errors.ts";
+import { digestText } from "./files.ts";
 import {
   autonomous,
   currentPolicy,
+  deriveTaskState,
   eligible,
   newTask,
   setIntent,
+  type AgentRun,
   type Issue,
   type SyncHealth,
   type Task,
@@ -24,8 +27,91 @@ import type { TrialSource } from "./metrics.ts";
 import { alive, birth, orphanAlive } from "./pids.ts";
 import { CoordinationLog, coordinationSchema } from "./coordination-store.ts";
 import { budget, type Coordination, type Fault } from "./coordination.ts";
-import type { Diagnosis } from "./coordinator-agent.ts";
 import { summarize } from "./coordinator-center.ts";
+import { selectNonConflicting } from "./conflict-scheduler.ts";
+
+export const SCHEMA_VERSION = 2;
+
+const ARTIFACT_KINDS = [
+  "checks",
+  "review",
+  "verification",
+  "maintenance",
+  "proposal",
+  "ci",
+  "feedback",
+  "worker",
+  "mcpRuns",
+  "attempts",
+] as const;
+type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
+
+const hydrateStatements = new WeakMap<
+  DatabaseSync,
+  { spec: StatementSync; runs: StatementSync; arts: StatementSync }
+>();
+
+function getHydrateStatements(db: DatabaseSync) {
+  let cached = hydrateStatements.get(db);
+  if (cached) return cached;
+  cached = {
+    spec: db.prepare("SELECT spec_json FROM task_specs WHERE repo=? AND number=? AND version=?"),
+    runs: db.prepare("SELECT summary_json FROM task_runs WHERE repo=? AND number=? ORDER BY id"),
+    arts: db.prepare("SELECT kind, summary_json FROM task_artifacts WHERE repo=? AND number=?"),
+  };
+  hydrateStatements.set(db, cached);
+  return cached;
+}
+
+const MAX_COLD_CACHE = 256;
+
+type ColdCacheEntry = {
+  revision: number;
+  specHash?: string;
+  runs: Map<string, string>;
+  arts: Map<string, string>;
+};
+
+function setColdCache(
+  cache: Map<number, ColdCacheEntry> | undefined,
+  n: number,
+  entry: ColdCacheEntry,
+) {
+  if (!cache) return;
+  if (cache.has(n)) cache.delete(n);
+  cache.set(n, entry);
+  while (cache.size > MAX_COLD_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+type TaskRow = {
+  repo: string;
+  number: number;
+  revision: number;
+  state_kind: string;
+  status: string;
+  phase: string;
+  intent_mode: string | null;
+  version: number;
+  base: string | null;
+  head: string | null;
+  branch: string;
+  pull_number: number | null;
+  pull_state: string | null;
+  pull_base: string | null;
+  has_spec: number;
+  has_confirmed: number;
+  has_pending: number;
+  has_feedback: number;
+  tokens: number;
+  unknown_usage: number;
+  created_at: string;
+  updated_at: string;
+  state_json: string;
+};
 
 type Lease = { token: string; kind: string; ownerAlive: boolean };
 export type Projection<T> = {
@@ -35,10 +121,99 @@ export type Projection<T> = {
   entries: Map<number, { revision: number; worker: number; value: T }>;
 };
 
+export function hydrateTaskRow(
+  db: DatabaseSync,
+  repo: string,
+  row: TaskRow,
+  coldCache?: Map<number, ColdCacheEntry>,
+): Task {
+  const n = Number(row.number);
+  const stmts = getHydrateStatements(db);
+  const compact = JSON.parse(String(row.state_json)) as Partial<Task>;
+  const task = {
+    ...compact,
+    revision: Number(row.revision),
+    version: Number(row.version),
+    status: String(row.status) as Task["status"],
+    phase: String(row.phase) as Task["phase"],
+    branch: String(row.branch),
+    base: row.base ?? undefined,
+    head: row.head ?? undefined,
+    tokens: Number(row.tokens),
+    unknownUsage: Number(row.unknown_usage),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  } as Task;
+
+  let specHash: string | undefined;
+  if (row.has_spec && task.version > 0) {
+    const specRow = stmts.spec.get(repo, n, task.version);
+    if (specRow) {
+      const specJson = String(specRow.spec_json);
+      specHash = task.version + ":" + digestText(specJson);
+      task.spec = JSON.parse(specJson) as NonNullable<Task["spec"]>;
+    }
+  }
+
+  const runsCache = new Map<string, string>();
+  const runRows = stmts.runs.all(repo, n);
+  if (runRows.length) {
+    task.agentRuns = runRows.map((r) => {
+      const json = String(r.summary_json);
+      const parsed = JSON.parse(json) as AgentRun;
+      runsCache.set(parsed.dir, digestText(json));
+      return parsed;
+    });
+  }
+
+  const artsCache = new Map<string, string>();
+  const artRows = stmts.arts.all(repo, n);
+  for (const art of artRows) {
+    const kind = String(art.kind) as ArtifactKind;
+    const json = String(art.summary_json);
+    artsCache.set(kind, digestText(json));
+    const value = JSON.parse(json);
+    if (kind === "checks") task.checks = value;
+    else if (kind === "review") task.review = value;
+    else if (kind === "verification") task.verification = value;
+    else if (kind === "maintenance") task.maintenance = value;
+    else if (kind === "proposal") task.proposal = value;
+    else if (kind === "ci") task.ci = value;
+    else if (kind === "feedback") task.feedback = value;
+    else if (kind === "worker") task.worker = value;
+    else if (kind === "mcpRuns") task.mcpRuns = value;
+    else if (kind === "attempts") task.attempts = value;
+  }
+
+  setColdCache(coldCache, n, { revision: task.revision, specHash, runs: runsCache, arts: artsCache });
+  task.state = deriveTaskState(task);
+  return task;
+}
+
+function compactStateJson(t: Task) {
+  const {
+    spec: _spec,
+    agentRuns: _runs,
+    checks: _checks,
+    review: _review,
+    verification: _verify,
+    maintenance: _maint,
+    proposal: _prop,
+    ci: _ci,
+    feedback: _fb,
+    worker: _worker,
+    mcpRuns: _mcpRuns,
+    attempts: _attempts,
+    ...hot
+  } = t;
+  return JSON.stringify(hot);
+}
+
 export type { Ledger };
 class Ledger {
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
+  private readonly coldCache = new Map<number, ColdCacheEntry>();
   private statement(sql: string) {
     const cached = this.statements.get(sql);
     if (cached) return cached;
@@ -62,7 +237,8 @@ class Ledger {
     try {
       this.db.exec("PRAGMA busy_timeout=5000");
       const version = Number(this.statement("PRAGMA user_version").get()?.user_version);
-      if (version > 1) throw problem("本地数据库需要更高版本的 Ronde");
+      if (version !== 0 && version !== SCHEMA_VERSION)
+        throw problem("本地数据库 Schema 版本不兼容，需要 v" + SCHEMA_VERSION + "（当前 v" + version + "）");
       this.coordination = new CoordinationLog(this.db, project, this.repo, readOnly);
       if (readOnly) return;
       this.db.exec(`
@@ -74,21 +250,75 @@ class Ledger {
         repo TEXT PRIMARY KEY, last_success_at TEXT, failed_since TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS tasks(
-        repo TEXT NOT NULL, number INTEGER NOT NULL, revision INTEGER NOT NULL,
-        document TEXT NOT NULL CHECK(json_valid(document)),
-        PRIMARY KEY(repo,number)
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        state_kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        intent_mode TEXT,
+        version INTEGER NOT NULL,
+        base TEXT,
+        head TEXT,
+        branch TEXT NOT NULL,
+        pull_number INTEGER,
+        pull_state TEXT,
+        pull_base TEXT,
+        has_spec INTEGER NOT NULL DEFAULT 0,
+        has_confirmed INTEGER NOT NULL DEFAULT 0,
+        has_pending INTEGER NOT NULL DEFAULT 0,
+        has_feedback INTEGER NOT NULL DEFAULT 0,
+        tokens INTEGER NOT NULL DEFAULT 0,
+        unknown_usage INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        state_json TEXT NOT NULL CHECK(json_valid(state_json)),
+        PRIMARY KEY(repo, number)
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS pending_tasks ON tasks(repo,number)
-        WHERE json_extract(document,'$.status') <> 'done';
-      CREATE INDEX IF NOT EXISTS queued_tasks ON tasks(repo,number)
-        WHERE json_extract(document,'$.status') = 'queued';
-      CREATE INDEX IF NOT EXISTS tracked_pulls ON tasks(repo,number)
-        WHERE json_extract(document,'$.status') <> 'done' AND
-          (json_type(document,'$.pull')='object' OR json_extract(document,'$.phase')='publish');
-      CREATE INDEX IF NOT EXISTS manual_dependencies ON tasks(repo,number)
-        WHERE json_extract(document,'$.status') <> 'done' AND json_array_length(document,'$.confirmed') > 0;
-      CREATE INDEX IF NOT EXISTS merged_tasks ON tasks(repo,json_extract(document,'$.pull.base'),number)
-        WHERE json_extract(document,'$.status') = 'done' AND json_extract(document,'$.pull.state')='merged';
+      CREATE INDEX IF NOT EXISTS tasks_state_idx ON tasks(repo, status, intent_mode, number);
+      CREATE INDEX IF NOT EXISTS tasks_pending_idx ON tasks(repo, number) WHERE status <> 'done';
+      CREATE INDEX IF NOT EXISTS tasks_queued_idx ON tasks(repo, number) WHERE status = 'queued';
+      CREATE INDEX IF NOT EXISTS tasks_tracked_pulls_idx ON tasks(repo, number)
+        WHERE status <> 'done' AND (pull_number IS NOT NULL OR phase = 'publish');
+      CREATE INDEX IF NOT EXISTS tasks_manual_deps_idx ON tasks(repo, number)
+        WHERE status <> 'done' AND has_confirmed = 1;
+      CREATE INDEX IF NOT EXISTS tasks_merged_idx ON tasks(repo, pull_base, number)
+        WHERE status = 'done' AND pull_state = 'merged';
+      CREATE TABLE IF NOT EXISTS task_specs(
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        spec_json TEXT NOT NULL CHECK(json_valid(spec_json)),
+        PRIMARY KEY(repo, number, version),
+        FOREIGN KEY(repo, number) REFERENCES tasks(repo, number)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS task_runs(
+        id INTEGER PRIMARY KEY,
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        stage TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        repair INTEGER NOT NULL,
+        run_key TEXT NOT NULL,
+        dir TEXT NOT NULL,
+        driver TEXT NOT NULL,
+        model TEXT,
+        summary_json TEXT NOT NULL CHECK(json_valid(summary_json)),
+        UNIQUE(repo, number, dir),
+        FOREIGN KEY(repo, number) REFERENCES tasks(repo, number)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS task_runs_task_idx ON task_runs(repo, number, id);
+      CREATE TABLE IF NOT EXISTS task_artifacts(
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        base TEXT,
+        head TEXT,
+        summary_json TEXT NOT NULL CHECK(json_valid(summary_json)),
+        PRIMARY KEY(repo, number, kind),
+        FOREIGN KEY(repo, number) REFERENCES tasks(repo, number)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS events(
         id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER NOT NULL,
         at TEXT NOT NULL, version INTEGER NOT NULL, phase TEXT NOT NULL, status TEXT NOT NULL,
@@ -97,17 +327,13 @@ class Ledger {
       CREATE INDEX IF NOT EXISTS repo_events ON events(repo,id);
       CREATE INDEX IF NOT EXISTS task_events ON events(repo,number,id);
       ${coordinationSchema}
-      CREATE TABLE IF NOT EXISTS versions(
-        repo TEXT NOT NULL, number INTEGER NOT NULL, version INTEGER NOT NULL, document TEXT NOT NULL,
-        PRIMARY KEY(repo,number,version), FOREIGN KEY(repo,number) REFERENCES tasks(repo,number)
-      ) STRICT;
       CREATE TABLE IF NOT EXISTS leases(
         repo TEXT NOT NULL, number INTEGER NOT NULL, token TEXT NOT NULL, owner INTEGER NOT NULL,
         kind TEXT NOT NULL CHECK(kind IN ('observe','worker')),
         stamp TEXT NOT NULL, child INTEGER NOT NULL DEFAULT 0, child_stamp TEXT NOT NULL DEFAULT '',
         PRIMARY KEY(repo,number), FOREIGN KEY(repo,number) REFERENCES tasks(repo,number)
       ) STRICT;
-      PRAGMA user_version=1;
+      PRAGMA user_version=${SCHEMA_VERSION};
       COMMIT;
       `);
     } catch (error) {
@@ -156,32 +382,37 @@ class Ledger {
         ?.id ?? 0,
     );
   }
-  // A large archived task may contain many pages of evidence. Project only
-  // fields used for trial metrics so an active-only report stays small.
+  // Hot-column projection: zero cold-table or blob reads for archived metrics.
   trials(): TrialSource[] {
     return this.statement(
-      `SELECT json_object(
-      'issue',json_object('number',number,'title',json_extract(document,'$.issue.title')),
-      'pull',json_object('url',json_extract(document,'$.pull.url')),
-      'status','done','revision',revision,'createdAt',json_extract(document,'$.createdAt'),
-      'mergedAt',json_extract(document,'$.mergedAt'),'mergeWarning',json_extract(document,'$.mergeWarning'),
-      'trial',json_extract(document,'$.trial'),'tokens',json_extract(document,'$.tokens'),
-      'unknownUsage',json_extract(document,'$.unknownUsage')
-    ) AS sample FROM tasks WHERE repo=? AND json_extract(document,'$.status')='done' ORDER BY number`,
+      `SELECT number, revision, tokens, unknown_usage, created_at, state_json
+      FROM tasks WHERE repo=? AND status='done' ORDER BY number`,
     )
       .all(this.repo)
-      .map((row) => JSON.parse(String(row.sample)) as TrialSource);
+      .map((row) => {
+        const compact = JSON.parse(String(row.state_json)) as Partial<Task>;
+        return {
+          issue: { number: Number(row.number), title: compact.issue?.title ?? "" },
+          pull: compact.pull ? { url: compact.pull.url } : undefined,
+          status: "done" as const,
+          revision: Number(row.revision),
+          createdAt: String(row.created_at),
+          mergedAt: compact.mergedAt,
+          mergeWarning: compact.mergeWarning,
+          trial: compact.trial,
+          tokens: Number(row.tokens),
+          unknownUsage: Number(row.unknown_usage),
+        };
+      });
   }
   queued(planOnly = false) {
     if (this.coordination.suspended()) return new Set<number>();
     const rows = this.statement(
-      "SELECT number FROM tasks WHERE repo=? AND json_extract(document,'$.status')='queued'" +
+      "SELECT number FROM tasks WHERE repo=? AND status='queued'" +
         (autonomous(this.project)
-          ? " AND json_extract(document,'$.intent.mode')='until-ready'"
-          : " AND coalesce(json_extract(document,'$.intent.mode'),'until-ready')='until-ready'") +
-        (planOnly
-          ? " AND json_extract(document,'$.phase') IN ('assess','reframe','sharpen')"
-          : "") +
+          ? " AND intent_mode='until-ready'"
+          : " AND coalesce(intent_mode,'until-ready')='until-ready'") +
+        (planOnly ? " AND phase IN ('assess','reframe','sharpen')" : "") +
         " ORDER BY number",
     ).all(this.repo);
     const ids = new Set<number>();
@@ -195,29 +426,26 @@ class Ledger {
     for (const row of rows) ids.add(Number(row.number));
     return ids;
   }
-  // Focused checks run before each new command. Loading every other task's
-  // full report here can cost more than the checks themselves.
+  // Indexed hot-column queries only — never deserialize cold task artifacts here.
   knownDependencies(base: string) {
     const tracked = this.statement(
-      `SELECT number, json_extract(document,'$.branch') AS branch,json_extract(document,'$.pull.number') AS pr FROM tasks WHERE repo=? AND json_extract(document,'$.status') <> 'done'
-      AND (json_type(document,'$.pull')='object' OR json_extract(document,'$.phase')='publish')`,
+      `SELECT number, branch, pull_number AS pr FROM tasks WHERE repo=? AND status <> 'done'
+      AND (pull_number IS NOT NULL OR phase='publish')`,
     ).all(this.repo);
-    // An old closing reference on a reopened Issue should not count as
-    // delivery of the current task, even if the label is removed later.
     const unpublished =
       this.project.forge !== "local"
         ? this.statement(
-            `SELECT number,json_extract(document,'$.createdAt') AS started FROM tasks WHERE repo=?
-      AND json_extract(document,'$.status') <> 'done' AND json_type(document,'$.pull') IS NULL`,
+            `SELECT number, created_at AS started FROM tasks WHERE repo=?
+      AND status <> 'done' AND pull_number IS NULL`,
           ).all(this.repo)
         : [];
     const confirmed = this.statement(
-      `SELECT number,json_extract(document,'$.confirmed') AS refs FROM tasks WHERE repo=?
-      AND json_extract(document,'$.status') <> 'done' AND json_array_length(document,'$.confirmed') > 0`,
+      `SELECT number, json_extract(state_json,'$.confirmed') AS refs FROM tasks WHERE repo=?
+      AND status <> 'done' AND has_confirmed = 1`,
     ).all(this.repo);
     const merged = this.statement(
-      `SELECT number FROM tasks WHERE repo=? AND json_extract(document,'$.status')='done'
-      AND json_extract(document,'$.pull.state')='merged' AND json_extract(document,'$.pull.base')=?`,
+      `SELECT number FROM tasks WHERE repo=? AND status='done'
+      AND pull_state='merged' AND pull_base=?`,
     ).all(this.repo, base);
     return {
       trackedPulls: new Map(
@@ -236,30 +464,109 @@ class Ledger {
     };
   }
   all(activeOnly = false): Task[] {
-    return this.statement(
+    const rows = this.statement(
       activeOnly
-        ? "SELECT document FROM tasks WHERE repo=? AND json_extract(document,'$.status') <> 'done' ORDER BY number"
-        : "SELECT document FROM tasks WHERE repo=? ORDER BY number",
-    )
-      .all(this.repo)
-      .map((row) => JSON.parse(String(row.document)) as Task);
+        ? "SELECT * FROM tasks WHERE repo=? AND status <> 'done' ORDER BY number"
+        : "SELECT * FROM tasks WHERE repo=? ORDER BY number",
+    ).all(this.repo) as unknown as TaskRow[];
+    return rows.map((row) => hydrateTaskRow(this.db, this.repo, row, this.coldCache));
   }
   get(n: number, expectedRevision?: string): Task | undefined {
-    const row = this.statement("SELECT document FROM tasks WHERE repo=? AND number=?").get(
+    const row = this.statement("SELECT * FROM tasks WHERE repo=? AND number=?").get(
       this.repo,
       n,
-    );
-    const task = row ? (JSON.parse(String(row.document)) as Task) : undefined;
+    ) as unknown as TaskRow | undefined;
+    const task = row ? hydrateTaskRow(this.db, this.repo, row, this.coldCache) : undefined;
     if (expectedRevision !== undefined && task?.revision !== Number(expectedRevision))
       throw problem("任务记录已变更，请执行 ronde show " + n + " 或重新生成报告");
     return task;
   }
   brief(n: number, version: number) {
     const row = this.statement(
-      "SELECT document FROM versions WHERE repo=? AND number=? AND version=?",
+      "SELECT spec_json FROM task_specs WHERE repo=? AND number=? AND version=?",
     ).get(this.repo, n, version);
     if (!row) throw problem("没有对应的任务说明版本");
-    return JSON.parse(String(row.document)) as NonNullable<Task["spec"]>;
+    return JSON.parse(String(row.spec_json)) as NonNullable<Task["spec"]>;
+  }
+  private persistCold(t: Task, previousRevision?: number) {
+    const n = t.issue.number;
+    const prior =
+      previousRevision !== undefined && this.coldCache.get(n)?.revision === previousRevision
+        ? this.coldCache.get(n)
+        : undefined;
+    let specHash: string | undefined;
+    if (t.spec) {
+      const specJson = JSON.stringify(t.spec);
+      specHash = t.version + ":" + digestText(specJson);
+      if (prior?.specHash !== specHash) {
+        this.statement(
+          "INSERT OR REPLACE INTO task_specs(repo,number,version,spec_json) VALUES(?,?,?,?)",
+        ).run(this.repo, n, t.version, specJson);
+      }
+    }
+    const nextRuns = new Map<string, string>();
+    if (t.agentRuns?.length) {
+      const insertRun = this.statement(
+        `INSERT INTO task_runs(repo,number,stage,version,repair,run_key,dir,driver,model,summary_json)
+         VALUES(?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(repo,number,dir) DO UPDATE SET
+           summary_json=excluded.summary_json,
+           run_key=excluded.run_key`,
+      );
+      for (const run of t.agentRuns) {
+        const json = JSON.stringify(run);
+        const hash = digestText(json);
+        nextRuns.set(run.dir, hash);
+        if (prior?.runs.get(run.dir) !== hash) {
+          insertRun.run(
+            this.repo,
+            n,
+            run.stage,
+            run.version,
+            run.repair,
+            run.key,
+            run.dir,
+            run.agent.driver,
+            run.agent.model ?? null,
+            json,
+          );
+        }
+      }
+    }
+    const nextArts = new Map<string, string>();
+    const upsertArt = this.statement(
+      `INSERT INTO task_artifacts(repo,number,kind,version,base,head,summary_json)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(repo,number,kind) DO UPDATE SET
+         version=excluded.version, base=excluded.base, head=excluded.head,
+         summary_json=excluded.summary_json`,
+    );
+    const deleteArt = this.statement(
+      "DELETE FROM task_artifacts WHERE repo=? AND number=? AND kind=?",
+    );
+    for (const kind of ARTIFACT_KINDS) {
+      const value = t[kind];
+      if (value === undefined) {
+        if (!prior || prior.arts.has(kind)) deleteArt.run(this.repo, n, kind);
+        continue;
+      }
+      const json = JSON.stringify(value);
+      const hash = digestText(json);
+      nextArts.set(kind, hash);
+      if (prior?.arts.get(kind) !== hash) {
+        const bound = value as { version?: number; base?: string; head?: string };
+        upsertArt.run(
+          this.repo,
+          n,
+          kind,
+          bound.version ?? t.version,
+          bound.base ?? t.base ?? null,
+          bound.head ?? t.head ?? null,
+          json,
+        );
+      }
+    }
+    setColdCache(this.coldCache, n, { revision: t.revision, specHash, runs: nextRuns, arts: nextArts });
   }
   private event(t: Task, detail: string) {
     return Number(
@@ -277,10 +584,15 @@ class Ledger {
     const live = new Map<number, Lease>();
     for (const row of leases) {
       const ownerAlive = alive(Number(row.owner), String(row.stamp));
+      const pendingRow = this.statement(
+        "SELECT has_pending, json_extract(state_json,'$.pending.dir') AS dir FROM tasks WHERE repo=? AND number=?",
+      ).get(this.repo, Number(row.number));
+      const pendingDir =
+        pendingRow?.has_pending && pendingRow.dir ? String(pendingRow.dir) : undefined;
       if (
         ownerAlive ||
         alive(Number(row.child), String(row.child_stamp)) ||
-        orphanAlive(this.get(Number(row.number))?.pending?.dir)
+        orphanAlive(pendingDir)
       ) {
         live.set(Number(row.number), {
           token: String(row.token),
@@ -293,13 +605,9 @@ class Ledger {
     }
     return live;
   }
-  // Looking at a stale result must not advertise it as current or mutate
-  // the stored PR. A later sync will reconcile it with the effective policy.
   private projectView(t: Task, lease?: Lease): TaskView {
     const running = lease?.kind === "worker";
     const view: TaskView = { ...t, running };
-    // Receipt presence is a hint for the operator. Only execute() may
-    // authenticate a receipt against the original job, inputs and outputs.
     if (running && !lease.ownerAlive) view.recovery = "detached";
     if (!running && t.pending)
       view.recovery = existsSync(join(t.pending.dir, "exit.json")) ? "receipt" : "unconfirmed";
@@ -337,9 +645,6 @@ class Ledger {
       );
     });
   }
-  // Queue documents may contain megabytes of proofs and screenshots. On
-  // idle polls check only the event cursor and the independently changing
-  // worker leases. Reuse the compact projection, never the raw document.
   projectQueue<T>(project: (t: TaskView) => T, prior?: Projection<T>) {
     return this.transaction(() => {
       const health = this.health();
@@ -348,8 +653,6 @@ class Ledger {
       const workers = JSON.stringify(
         [...live].map(([id, lease]) => [id, lease.kind, lease.ownerAlive]),
       );
-      // A detached worker can leave a receipt without another ledger event.
-      // Recheck just these paths until the scheduler has verified them.
       const changed = new Set<number>();
       if (prior)
         for (const [id, receipt] of prior.receipts) {
@@ -398,8 +701,6 @@ class Ledger {
       "SELECT id,at,version,phase,status,detail FROM events WHERE repo=? AND number=? ORDER BY id",
     ).all(this.repo, n);
   }
-  // Use one SQLite snapshot for a task and its timeline. Another process
-  // can finish a stage between two independent reads.
   inspect(n: number) {
     return this.transaction(() => {
       const task = this.get(n);
@@ -441,14 +742,16 @@ class Ledger {
     this.owned.set(n, { token, worker: kind === "worker", explicit });
     return task;
   }
-  // Do not overwrite a newer worker result with a pre-lease remote snapshot.
   observe(n: number, expectedRevision: number) {
     return this.transaction(() => {
       if (this.active(n).has(n)) return;
+      const row = this.statement("SELECT revision, status FROM tasks WHERE repo=? AND number=?").get(
+        this.repo,
+        n,
+      );
+      if (!row || Number(row.revision) !== expectedRevision || row.status === "done") return;
       const task = this.get(n);
-      return task && task.revision === expectedRevision && task.status !== "done"
-        ? this.lock(task, "observe")
-        : undefined;
+      return task ? this.lock(task, "observe") : undefined;
     });
   }
   claimNext(
@@ -462,47 +765,125 @@ class Ledger {
       const active = this.active();
       if (expectedRevision !== undefined) {
         for (const n of queue) {
-          if (active.has(n) || this.get(n)?.revision !== expectedRevision)
+          const rev = this.statement("SELECT revision FROM tasks WHERE repo=? AND number=?").get(
+            this.repo,
+            n,
+          )?.revision;
+          if (active.has(n) || Number(rev) !== expectedRevision)
             throw problem("任务已被其他进程领取或修改，请刷新后再启动");
         }
       }
-      if (
-        [...active.values()].filter((v) => v.kind === "worker").length +
-          this.coordination.occupied() >=
-        this.project.maxWorkers
-      )
-        return;
+      const activeWorkers = [...active.entries()]
+        .filter(([, lease]) => lease.kind === "worker")
+        .map(([id]) => id);
+      if (activeWorkers.length >= this.project.maxWorkers) return;
+
+      // Read only compact hot columns for queue filtering (zero N+1 cold hydration).
+      const eligibleIds = [...queue].filter((n) => !active.has(n) && !reserved?.has(n));
+      const allIds = [...new Set([...activeWorkers, ...eligibleIds])];
+      const hotRows = new Map<
+        number,
+        {
+          status: string;
+          phase: string;
+          version: number;
+          has_spec: number;
+          compact: Partial<Task>;
+        }
+      >();
+      if (allIds.length) {
+        const idsJson = JSON.stringify(allIds);
+        for (const r of this.statement(
+          `SELECT number, status, phase, version, has_spec, state_json
+           FROM tasks WHERE repo=? AND number IN (SELECT value FROM json_each(?))`,
+        ).all(this.repo, idsJson)) {
+          hotRows.set(Number(r.number), {
+            status: String(r.status),
+            phase: String(r.phase),
+            version: Number(r.version),
+            has_spec: Number(r.has_spec),
+            compact: JSON.parse(String(r.state_json)) as Partial<Task>,
+          });
+        }
+      }
+      const scopeByIssue = new Map<number, string[]>();
+      if (allIds.length) {
+        const idsJson = JSON.stringify(allIds);
+        for (const r of this.statement(
+          `SELECT s.number, json_extract(s.spec_json,'$.scope') AS scope
+           FROM task_specs s
+           JOIN tasks t ON t.repo=s.repo AND t.number=s.number AND t.version=s.version
+           WHERE s.repo=? AND t.has_spec=1 AND s.number IN (SELECT value FROM json_each(?))`,
+        ).all(this.repo, idsJson)) {
+          if (r.scope) scopeByIssue.set(Number(r.number), JSON.parse(String(r.scope)) as string[]);
+        }
+      }
+      const runningScopes: (readonly string[])[] = [];
+      for (const activeId of activeWorkers) {
+        const scope = scopeByIssue.get(activeId);
+        if (scope?.length) runningScopes.push(scope);
+      }
+
+      const eligibleCandidates: { number: number; scope?: readonly string[] }[] = [];
       for (const n of queue) {
         if (expectedRevision === undefined && this.coordination.suspended()) return;
         if (active.has(n) || reserved?.has(n)) continue;
-        queue.delete(n);
-        const task = this.get(n);
+        const row = hotRows.get(n);
         if (
-          !task ||
-          (task.status !== "queued" &&
-            (task.status !== "incomplete" || !autonomous(this.project))) ||
-          !task.policy ||
-          !eligible(this.project, task.issue)
-        )
+          !row ||
+          (row.status !== "queued" && (row.status !== "incomplete" || !autonomous(this.project))) ||
+          !row.compact.policy ||
+          !row.compact.issue ||
+          !eligible(this.project, row.compact.issue)
+        ) {
+          queue.delete(n);
           continue;
-        if (planOnly && !["assess", "reframe", "sharpen"].includes(task.phase)) continue;
+        }
+        if (planOnly && !["assess", "reframe", "sharpen"].includes(row.phase)) {
+          queue.delete(n);
+          continue;
+        }
         if (
-          (autonomous(this.project) || task.intent) &&
-          task.intent?.mode !== "until-ready" &&
+          (autonomous(this.project) || row.compact.intent) &&
+          row.compact.intent?.mode !== "until-ready" &&
           !(
             planOnly &&
             expectedRevision !== undefined &&
-            task.intent?.mode !== "paused" &&
-            task.intent?.mode !== "terminated"
+            row.compact.intent?.mode !== "paused" &&
+            row.compact.intent?.mode !== "terminated"
           )
-        )
+        ) {
+          queue.delete(n);
           continue;
-        // A poll may have skipped this row while a second process held
-        // its observation lease. Reconcile again under the actual claim.
+        }
+        eligibleCandidates.push({ number: n, scope: scopeByIssue.get(n) });
+      }
+      const conflicts = this.coordination.conflictingPairs();
+      const { pick, deferred } =
+        expectedRevision !== undefined || planOnly || (!runningScopes.length && !conflicts.length)
+          ? { pick: eligibleCandidates[0]?.number, deferred: new Map<number, string[]>() }
+          : selectNonConflicting(eligibleCandidates, runningScopes, {
+              activeIds: activeWorkers,
+              conflictingPairs: conflicts,
+            });
+      for (const [deferredId, overlaps] of deferred) {
+        const row = hotRows.get(deferredId);
+        if (row?.status === "queued" && !(row.compact.message ?? "").startsWith("因文件冲突避让排队")) {
+          const dt = this.get(deferredId);
+          if (dt) {
+            dt.message = "因文件冲突避让排队 · " + overlaps.join("、");
+            this.write(dt, dt.message, false);
+          }
+        }
+      }
+      for (const pickId of pick !== undefined ? [pick] : []) {
+        queue.delete(pickId);
+        const task = this.get(pickId);
+        if (!task) continue;
         if (task.pending && this.project.coordinator) {
           const trigger = this.statement(
             "SELECT max(id) AS id FROM events WHERE repo=? AND number=?",
-          ).get(this.repo, n);
+          ).get(this.repo, pickId);
           if (trigger?.id) this.coordination.patrol(task, Number(trigger.id), false);
         }
         const recovery = this.recover(task);
@@ -553,9 +934,13 @@ class Ledger {
     if (!autonomous(this.project) || !t.feedback || t.pending) return true;
     return this.transaction(() => {
       const n = t.issue.number;
+      const rev = this.statement("SELECT revision FROM tasks WHERE repo=? AND number=?").get(
+        this.repo,
+        n,
+      )?.revision;
       if (
         this.active(n).get(n)?.token !== this.owned.get(n)?.token ||
-        this.get(n)?.revision !== t.revision
+        Number(rev) !== t.revision
       )
         return false;
       return this.recover(t) !== false;
@@ -573,7 +958,12 @@ class Ledger {
     const lease = this.owned.get(n);
     if (!lease) return;
     const { token, worker } = lease;
-    if (orphanAlive(this.get(n)?.pending?.dir)) {
+    const pendingRow = this.statement(
+      "SELECT has_pending, json_extract(state_json,'$.pending.dir') AS dir FROM tasks WHERE repo=? AND number=?",
+    ).get(this.repo, n);
+    const pendingDir =
+      pendingRow?.has_pending && pendingRow.dir ? String(pendingRow.dir) : undefined;
+    if (orphanAlive(pendingDir)) {
       this.statement("UPDATE leases SET owner=0,stamp='' WHERE token=?").run(token);
     } else this.statement("DELETE FROM leases WHERE token=?").run(token);
     this.owned.delete(n);
@@ -584,46 +974,105 @@ class Ledger {
     { mcp, execution, authorizeRun }: Pick<TaskStart, "mcp" | "execution" | "authorizeRun"> = {},
   ) {
     return this.transaction(() => {
-      const t = this.get(issue.number);
-      if (!t) {
-        const task = newTask(this.project, issue, mcp);
-        if (autonomous(this.project)) setIntent(task, authorizeRun ? "until-ready" : "intake");
-        if (execution) setExecution(this.project, task, execution);
-        this.statement("INSERT INTO tasks(repo,number,revision,document) VALUES(?,?,?,?)").run(
-          this.repo,
-          issue.number,
-          0,
-          JSON.stringify(task),
-        );
-        this.event(
-          task,
-          [
-            "领取 Issue",
-            task.intent?.mode === "until-ready" && "执行到就绪",
-            mcp && mcpText(mcp),
-            execution && changeText(execution),
-          ]
-            .filter(Boolean)
-            .join(" · "),
-        );
-        return true;
-      }
-      return false;
+      const exists = this.statement("SELECT 1 FROM tasks WHERE repo=? AND number=?").get(
+        this.repo,
+        issue.number,
+      );
+      if (exists) return false;
+      const task = newTask(this.project, issue, mcp);
+      if (autonomous(this.project)) setIntent(task, authorizeRun ? "until-ready" : "intake");
+      if (execution) setExecution(this.project, task, execution);
+      task.state = deriveTaskState(task);
+      this.statement(
+        `INSERT INTO tasks(
+          repo,number,revision,state_kind,status,phase,intent_mode,version,base,head,
+          branch,pull_number,pull_state,pull_base,has_spec,has_confirmed,has_pending,has_feedback,
+          tokens,unknown_usage,created_at,updated_at,state_json
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        this.repo,
+        issue.number,
+        0,
+        task.state.kind,
+        task.status,
+        task.phase,
+        task.intent?.mode ?? null,
+        task.version,
+        task.base ?? null,
+        task.head ?? null,
+        task.branch,
+        task.pull?.number ?? null,
+        task.pull?.state ?? null,
+        task.pull?.base ?? null,
+        task.spec ? 1 : 0,
+        task.confirmed.length ? 1 : 0,
+        task.pending ? 1 : 0,
+        task.feedback ? 1 : 0,
+        task.tokens,
+        task.unknownUsage,
+        task.createdAt,
+        task.updatedAt,
+        compactStateJson(task),
+      );
+      this.persistCold(task);
+      this.event(
+        task,
+        [
+          "领取 Issue",
+          task.intent?.mode === "until-ready" && "执行到就绪",
+          mcp && mcpText(mcp),
+          execution && changeText(execution),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+      return true;
     });
+  }
+  activeWorkerCount() {
+    return [...this.active().values()].filter((v) => v.kind === "worker").length;
   }
   private write(t: Task, detail: string, fault?: Fault | false): number {
     t.updatedAt = new Date().toISOString();
+    t.state = deriveTaskState(t);
     const previous = t.revision;
     const revision = previous + 1;
+    const next = { ...t, revision };
     const result = this.statement(
-      "UPDATE tasks SET revision=?, document=? WHERE repo=? AND number=? AND revision=?",
-    ).run(revision, JSON.stringify({ ...t, revision }), this.repo, t.issue.number, previous);
+      `UPDATE tasks SET
+        revision=?, state_kind=?, status=?, phase=?, intent_mode=?, version=?,
+        base=?, head=?, branch=?, pull_number=?, pull_state=?, pull_base=?,
+        has_spec=?, has_confirmed=?, has_pending=?, has_feedback=?, tokens=?, unknown_usage=?,
+        updated_at=?, state_json=?
+       WHERE repo=? AND number=? AND revision=?`,
+    ).run(
+      revision,
+      next.state!.kind,
+      next.status,
+      next.phase,
+      next.intent?.mode ?? null,
+      next.version,
+      next.base ?? null,
+      next.head ?? null,
+      next.branch,
+      next.pull?.number ?? null,
+      next.pull?.state ?? null,
+      next.pull?.base ?? null,
+      next.spec ? 1 : 0,
+      next.confirmed.length ? 1 : 0,
+      next.pending ? 1 : 0,
+      next.feedback ? 1 : 0,
+      next.tokens,
+      next.unknownUsage,
+      next.updatedAt,
+      compactStateJson(next),
+      this.repo,
+      t.issue.number,
+      previous,
+    );
     if (result.changes !== 1) throw problem("任务已被其他进程修改");
-    if (t.spec)
-      this.statement(
-        "INSERT OR IGNORE INTO versions(repo,number,version,document) VALUES(?,?,?,?)",
-      ).run(this.repo, t.issue.number, t.version, JSON.stringify(t.spec));
-    const event = this.event(t, detail);
+    this.persistCold(next, previous);
+    const event = this.event(next, detail);
     t.revision = revision;
     if (fault !== false) {
       const action = this.coordination.capture(t, event, fault);
@@ -646,29 +1095,22 @@ class Ledger {
   stopped(t: Task) {
     if (!autonomous(this.project) && !t.intent) return false;
     if (!this.owned.get(t.issue.number)?.explicit && this.coordination.suspended()) return true;
-    const mode = this.get(t.issue.number)?.intent?.mode;
+    const mode = this.statement("SELECT intent_mode FROM tasks WHERE repo=? AND number=?").get(
+      this.repo,
+      t.issue.number,
+    )?.intent_mode;
     return mode === "paused" || mode === "terminated";
   }
-  nextDiagnosis(id?: number) {
-    return this.transaction(() =>
-      this.coordination.beginDiagnosis(
-        (n) => this.get(n),
-        (n) => this.active(n).has(n),
-        id,
-      ),
-    );
+  uncheckedEvidence(id?: number) {
+    return this.transaction(() => this.coordination.uncheckedUnknown(id));
   }
-  reserveImprovement() {
-    return this.transaction(() => {
-      this.project.assertConfig();
-      const active = this.active();
-      const busy = [...active.values()].filter((l) => l.kind === "worker").length;
-      if (busy + this.coordination.occupied() >= this.project.maxWorkers) return;
-      const request = this.coordination.reserveImprovement();
-      if (request?.examples.some((e) => active.has(e.number)))
-        throw problem("改进来源任务仍在运行");
-      return request;
-    });
+  recordEvidenceProbe(
+    number: number,
+    trigger: number,
+    probe: NonNullable<Coordination["probe"]>,
+    reason: string,
+  ) {
+    this.transaction(() => this.coordination.recordProbe(number, trigger, probe, reason));
   }
   patrol() {
     if (!this.project.coordinator) return;
@@ -676,22 +1118,18 @@ class Ledger {
       this.coordination.checkQueue();
       const live = this.active();
       const pending = this.statement(
-        `SELECT number,document,
+        `SELECT number,
         (SELECT max(id) FROM events e WHERE e.repo=t.repo AND e.number=t.number) AS trigger
-        FROM tasks t WHERE repo=? AND json_extract(document,'$.status')='queued'
-        AND json_type(document,'$.pending')='object'`,
+        FROM tasks t WHERE repo=? AND status='queued' AND has_pending=1`,
       ).all(this.repo);
       for (const row of pending) {
-        const lease = live.get(Number(row.number));
+        const n = Number(row.number);
+        const lease = live.get(n);
         if (lease?.kind === "observe") continue;
-        this.coordination.patrol(JSON.parse(String(row.document)), Number(row.trigger), !!lease);
+        const task = this.get(n);
+        if (task) this.coordination.patrol(task, Number(row.trigger), !!lease);
       }
     });
-  }
-  finishDiagnosis(record: Coordination, result: Diagnosis, stopped: boolean) {
-    this.transaction(() =>
-      this.coordination.finishDiagnosis(record, this.get(record.number), result, stopped),
-    );
   }
   assertStep(t: Task, aboutToStart = false) {
     if (!autonomous(this.project) || (t.pending && !aboutToStart)) return;
@@ -723,8 +1161,6 @@ class Ledger {
     if (this.project.coordinator)
       this.statement("INSERT INTO coordination_human VALUES(?,?,?)").run(this.repo, id, event);
   }
-  // Charge time on the same revision as the decision. A rejected or stale
-  // action never writes a separate trial record.
   saveAction(t: Task, detail: string, addedMinutes?: number, intervention = true) {
     if (addedMinutes === undefined) return this.save(t, detail, undefined, intervention);
     const total = Number(((t.trial?.humanMinutes ?? 0) + addedMinutes).toPrecision(15));
@@ -737,25 +1173,27 @@ class Ledger {
       const holder = this.active(t.issue.number).get(t.issue.number);
       if (holder && this.owned.get(t.issue.number)?.token !== holder.token)
         throw problem("任务正在运行");
-      // A stop is the only edit allowed through a live lease. Preserve it
-      // when saving the receipt of the stage already in flight.
       if (holder && (autonomous(this.project) || t.intent)) {
-        const latest = this.get(t.issue.number);
-        if (latest?.intent?.mode === "paused" && latest.revision === t.revision + 1) {
-          t.intent = latest.intent;
-          t.revision = latest.revision;
+        const latest = this.statement(
+          "SELECT revision, intent_mode, json_extract(state_json,'$.intent') AS intent FROM tasks WHERE repo=? AND number=?",
+        ).get(this.repo, t.issue.number);
+        if (latest?.intent_mode === "paused" && Number(latest.revision) === t.revision + 1) {
+          t.intent = JSON.parse(String(latest.intent));
+          t.revision = Number(latest.revision);
         }
       }
-      const terminated =
-        t.intent?.mode === "terminated" && this.get(t.issue.number)?.intent?.mode !== "terminated";
+      const prevIntent = this.statement("SELECT intent_mode FROM tasks WHERE repo=? AND number=?").get(
+        this.repo,
+        t.issue.number,
+      )?.intent_mode;
+      const terminated = t.intent?.mode === "terminated" && prevIntent !== "terminated";
       const event = this.write(t, detail, fault);
       if (intervention || terminated) this.human(t.issue.number, event);
     });
     if (this.owned.get(t.issue.number)?.worker) Queue.offerUnsafe(this.workerChanges, undefined);
   }
 }
-// Reuse the CLI's lease and policy checks without initializing a database,
-// acquiring a write lock or cleaning up stale leases in the web reader.
+
 export function readLedger<T>(project: Project, read: (db: Ledger | undefined) => T): T {
   project.assertConfig();
   if (!existsSync(join(project.data, "state.sqlite"))) return read(undefined);
@@ -769,7 +1207,6 @@ export function readLedger<T>(project: Project, read: (db: Ledger | undefined) =
 
 export class Store extends Context.Service<Store, Ledger>()("ronde/Store") {
   static layer(p: Project) {
-    // Two processes can race the first WAL conversion before SQLite applies its busy timeout.
     return Layer.effect(
       Store,
       Effect.gen(function* () {

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Effect } from "effect";
 import { agentCommand, executablePath, executionEnvironment } from "./harness.ts";
+import { probeSandbox } from "./sandbox.ts";
 import {
   type AgentConfig,
   checkGap,
@@ -188,6 +189,13 @@ export const diagnose = Effect.fn("diagnose")(function* (p: Project, issue?: num
       }),
     );
   yield* check("Git", git(p.root, "--version"));
+  yield* check(
+    "sandbox",
+    attempt(() => {
+      const info = probeSandbox(p.sandbox ?? "auto");
+      return info.level === "bwrap" ? info.reason : advise(info.reason);
+    }),
+  );
   yield* check("Git author", git(p.root, "var", "GIT_AUTHOR_IDENT").pipe(Effect.as("可创建提交")));
   yield* check("remote", validateRemote(p).pipe(Effect.as(p.remote + " → " + p.repo)));
   let target: string | undefined;

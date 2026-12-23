@@ -32,7 +32,12 @@ export function piTools(servers: readonly { name: string; tools: readonly string
     tools.map((tool) => "mcp__" + normalize(name) + "__" + normalize(tool)),
   );
 }
-export function agentCommand(agent: AgentConfig, writable: boolean, mcp: string[] = []) {
+export function agentCommand(
+  agent: AgentConfig,
+  writable: boolean,
+  mcp: string[] = [],
+  _sandboxedBash = false,
+) {
   const model = agent.model ? ["--model", agent.model] : [];
   const prefix = agent.command;
   switch (agent.driver) {
@@ -73,7 +78,14 @@ export function agentCommand(agent: AgentConfig, writable: boolean, mcp: string[
         "--no-skills",
         "--no-context-files",
         "--tools",
-        ["read", "find", "grep", "ls", ...(writable ? ["edit", "write"] : []), ...mcp].join(","),
+        [
+          "read",
+          "find",
+          "grep",
+          "ls",
+          ...(writable ? ["edit", "write"] : []),
+          ...mcp,
+        ].join(","),
         ...model,
       ];
     case "opencode":
@@ -95,7 +107,8 @@ export function agentCommand(agent: AgentConfig, writable: boolean, mcp: string[
 
 // Only generated, non-secret settings belong in the durable job descriptor.
 // OpenCode's background service would otherwise share permissions and sessions.
-export function agentEnvironment(agent: AgentConfig, writable: boolean) {
+// Host bash is NEVER granted to file-tools-only drivers; checks run inside bwrap.
+export function agentEnvironment(agent: AgentConfig, writable: boolean, _sandboxedBash = false) {
   if (agent.driver !== "opencode") return undefined;
   const actions = ["read", "glob", "grep"];
   if (writable) actions.push("edit");
@@ -161,6 +174,8 @@ export function executionEnvironment(
     "GITLAB_PRIVATE_TOKEN",
     "GITLAB_API_TOKEN",
     "CI_JOB_TOKEN",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
   ])
     delete env[k];
   if (kind !== "agent") {
@@ -172,6 +187,14 @@ export function executionEnvironment(
       "OPENCODE_API_KEY",
       "OPENCODE_GO_API_KEY",
       "OPENCODE_CONFIG_CONTENT",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SESSION_TOKEN",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "NPM_TOKEN",
+      "NODE_AUTH_TOKEN",
+      "DOCKER_AUTH_CONFIG",
+      "KUBECONFIG",
+      "NODE_TEST_CONTEXT",
     ])
       delete env[k];
   }

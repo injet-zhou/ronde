@@ -72,7 +72,7 @@ test("when both checkout and ref are missing the saved unpublished commit is sti
 });
 
 test("a reviewer that commits a change cannot accidentally authorize the new head", (t) => {
-  const f = lab(t, [ticket(53)], { checks: green });
+  const f = lab(t, [ticket(53)], { checks: green, parallelVerify: false });
   enableVerify(f);
   f.setup(
     worker +

@@ -335,7 +335,7 @@ test("a command that ignores SIGTERM is forcibly stopped and leaves an attributa
   assert.equal(resumed.repairs, 0);
 });
 
-for (const damaged of ["exit.json", "job.json", "input", "stdout.log", "directory"]) {
+for (const damaged of ["exit.json", "key", "stdout.log", "directory"]) {
   test(
     "corrupt interrupted receipt is quarantined and retry starts a fresh session · " + damaged,
     async (t) => {
@@ -350,7 +350,10 @@ for (const damaged of ["exit.json", "job.json", "input", "stdout.log", "director
         "supervisor never finished",
       );
       if (damaged === "directory") rmSync(dir, { recursive: true });
-      else if (damaged === "stdout.log") {
+      else if (damaged === "key") {
+        const exit = JSON.parse(readFileSync(join(dir, "exit.json"), "utf8"));
+        writeFileSync(join(dir, "exit.json"), JSON.stringify({ ...exit, key: "mismatch" }));
+      } else if (damaged === "stdout.log") {
         const path = join(dir, damaged);
         const message = JSON.parse(readFileSync(path, "utf8"));
         message.result.draft.goal = "A different task";
@@ -580,7 +583,7 @@ test("interrupted refinement reconstructs the same question IDs and consumes the
   crashController(f);
   const saved = JSON.parse(f.cli("show", "113", "--json"));
   assert.equal(saved.phase, "sharpen");
-  assert.equal(saved.pending.questionIds, true);
+  assert.ok(saved.pending?.dir);
   await eventually(
     () =>
       existsSync(join(saved.pending.dir, "exit.json")) &&
@@ -954,7 +957,7 @@ for (const kind of ["json", "codex", "pi", "opencode", "damaged", "partial"]) {
 }
 
 test("a remote merge counts an orphaned review once and keeps the missing gate warning", async (t) => {
-  const f = lab(t, [ticket(186)], { checks: green });
+  const f = lab(t, [ticket(186)], { checks: green, parallelVerify: false });
   enableVerify(f);
   f.setup(
     worker +

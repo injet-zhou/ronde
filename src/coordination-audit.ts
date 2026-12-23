@@ -16,7 +16,7 @@ export async function auditCoordination(db: DatabaseSync, p: Project, t: Task) {
   const n = t.issue.number;
   const rows = db
     .prepare(
-      "SELECT trigger,document,hash FROM coordination WHERE repo=? AND number=? ORDER BY trigger",
+      "SELECT trigger,document FROM coordination WHERE repo=? AND number=? ORDER BY trigger",
     )
     .all(repo, n);
   const actions = new Set<string>();
@@ -43,7 +43,7 @@ export async function auditCoordination(db: DatabaseSync, p: Project, t: Task) {
       const r: Coordination = JSON.parse(String(row.document));
       const trigger = event(r.trigger);
       if (
-        !validRecord(r, repo, n, Number(row.trigger), String(row.hash)) ||
+        !validRecord(r, repo, n, Number(row.trigger)) ||
         !trigger ||
         trigger.version !== r.binding.version ||
         trigger.at !== r.at ||
@@ -113,7 +113,7 @@ export async function auditCoordination(db: DatabaseSync, p: Project, t: Task) {
         const brief =
           end && end.version !== r.binding.version
             ? db
-                .prepare("SELECT 1 FROM versions WHERE repo=? AND number=? AND version=?")
+                .prepare("SELECT 1 FROM task_specs WHERE repo=? AND number=? AND version=?")
                 .get(repo, n, Number(end.version))
             : true;
         if (

@@ -13,7 +13,7 @@ import {
   type AgentSnapshot,
   type ResolvedAgent,
 } from "../src/execution.ts";
-import { digest, jsonText } from "../src/files.ts";
+import { jsonText } from "../src/files.ts";
 import { newTask, type Task, type AgentRun } from "../src/model.ts";
 import type { Job } from "../src/runner.ts";
 import { controller } from "../src/ui-actions.ts";
@@ -139,7 +139,7 @@ const harness =
   );
 
 test("the CLI preview, dispatched argv, environment, schemas and audited history agree across four layers", (t) => {
-  const f = lab(t, [ticket(10)], { checks: green });
+  const f = lab(t, [ticket(10)], { checks: green, parallelVerify: false });
   enableVerify(f);
   f.setup(harness);
   const prefix = f.readConfig().agent.command;
@@ -395,15 +395,15 @@ test("Web and CLI reject untrusted commands, JSON models, stale revisions and li
   assert.ok(!JSON.stringify(readTask(p, 12)).includes("agent.mjs"));
 });
 
-for (const mode of ["current", "legacy", "source changed"] as const)
+for (const mode of ["current", "model changed"] as const)
   test(
-    "pending dispatch verifies provenance and never replays the process · " + mode,
+    "pending dispatch verifies semantic runKey and never replays the process · " + mode,
     async (t) => {
       const f = lab(t, [ticket(7)]);
       f.setup(
         'if(process.env.TEST_CLI_OWNER)process.kill(Number(process.env.TEST_CLI_OWNER),"SIGKILL");reply(assessment);',
       );
-      if (mode !== "legacy") f.cli("sync", "--issue", "7", "--agent", "json");
+      f.cli("sync", "--issue", "7", "--agent", "json");
       crashController(f);
       const get = () => JSON.parse(f.cli("show", "7", "--json"));
       const dir = get().pending.dir;
@@ -416,62 +416,28 @@ for (const mode of ["current", "legacy", "source changed"] as const)
       const db = new DatabaseSync(join(f.data, "state.sqlite"));
       try {
         const task = JSON.parse(
-          String(db.prepare("SELECT document FROM tasks WHERE number=7").get()!.document),
+          String(db.prepare("SELECT state_json FROM tasks WHERE number=7").get()!.state_json),
         );
-        if (mode === "source changed") {
-          // Same argv, driver and input. Only the winning layer changes.
-          task.execution = { stages: { assess: { driver: "json" } } };
+        if (mode === "model changed") {
+          task.execution = { stages: { assess: { driver: "codex", model: "other-model" } } };
         }
-        if (mode === "legacy") {
-          // Recreate the original off-mode input digest and exact job/receipt bytes.
-          const old = read(dir, "job.json");
-          delete old.agent;
-          delete old.repair;
-          const {
-            command,
-            cwd,
-            timeoutSeconds,
-            kind,
-            repo,
-            issue,
-            stage,
-            version,
-            base,
-            head,
-            repairs,
-          } = old;
-          const key = digest([
-            { command, cwd, timeoutSeconds, kind },
-            readFileSync(join(dir, "input"), "utf8"),
-            read(dir, "schema.json"),
-            { repo, issue, stage, version, base, head, repairs },
-          ]);
-          writeFileSync(join(dir, "job.json"), jsonText({ ...old, key }));
-          writeFileSync(join(dir, "exit.json"), jsonText({ ...read(dir, "exit.json"), key }));
-          task.pending.key = key;
-          delete task.agentRuns;
-          delete task.execution;
-        }
-        db.prepare("UPDATE tasks SET document=? WHERE number=7").run(JSON.stringify(task));
-        assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 1);
+        db.prepare("UPDATE tasks SET state_json=? WHERE number=7").run(JSON.stringify(task));
+        assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
       } finally {
         db.close();
       }
       const [resumed] = JSON.parse(f.cli("run", "--plan", "--json"));
       assert.equal(resumed.pending, undefined);
       assert.equal(f.requests().length, 1);
-      if (mode === "source changed") {
+      if (mode === "model changed") {
         assert.equal(resumed.status, "incomplete");
-        assert.match(resumed.message, /输入已失效/);
+        assert.match(resumed.message, /执行语义键不匹配/);
         assert.equal(resumed.spec, undefined);
       } else {
         assert.equal(resumed.phase, "implement", resumed.message);
         assert.equal(resumed.tokens, 17);
-        assert.equal(resumed.agentRuns?.length, mode === "legacy" ? undefined : 1);
-        assert.equal(
-          get().agentPreview[0].sources.driver,
-          mode === "legacy" ? "repoDefault" : "taskDefault",
-        );
+        assert.equal(resumed.agentRuns?.length, 1);
+        assert.equal(get().agentPreview[0].sources.driver, "taskDefault");
       }
     },
   );

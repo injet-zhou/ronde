@@ -1,26 +1,10 @@
 import { strict as assert } from "node:assert";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import type { Task } from "../src/model.ts";
 import { green, maintenance, review, verification, worker } from "./actors.ts";
 import { lab, enableVerify, ticket, crashController } from "./fixture.ts";
 import { setTimeout as wait } from "node:timers/promises";
-import { digest, digestText, jsonText } from "../src/files.ts";
-
-// Recreate the on-disk shape of a paused task from the preceding release.
-function legacy(f: ReturnType<typeof lab>, change: (task: Task) => void) {
-  const db = new DatabaseSync(join(f.data, "state.sqlite"));
-  try {
-    const row = db.prepare("SELECT document FROM tasks").get()!;
-    const task: Task = JSON.parse(String(row.document));
-    change(task);
-    db.prepare("UPDATE tasks SET document=?").run(JSON.stringify(task));
-  } finally {
-    db.close();
-  }
-}
 
 test("OpenCode starts with setup output, resumes only its verified legacy edits, then runs every real check", (t) => {
   const f = lab(t, [ticket(17)]);
@@ -76,16 +60,7 @@ test("OpenCode starts with setup output, resumes only its verified legacy edits,
   assert.equal(blocked.status, "incomplete", blocked.message);
   assert.equal(blocked.checks, undefined);
   assert.ok(blocked.worker.blocked.workspace);
-  legacy(f, (task) => {
-    delete task.worker!.blocked;
-    delete task.agentRuns!.at(-1)!.gapEvidence;
-  });
   const path = join(blocked.worktree, "new-file");
-  const input = join(blocked.worker.dir, "input");
-  const request = readFileSync(input, "utf8");
-  writeFileSync(input, request + " ");
-  assert.match(f.invoke("retry", "17").stderr, /记录已变化/);
-  writeFileSync(input, request);
   writeFileSync(path, "foreign");
   assert.match(f.invoke("retry", "17").stderr, /未提交/);
   writeFileSync(path, "keep");
@@ -140,7 +115,7 @@ async function interruptAgent(f: ReturnType<typeof lab>, stage: "maintain" | "im
   crashController(f);
   const get = () => JSON.parse(f.cli("show", "19", "--json"));
   const pending = get().pending;
-  assert.equal(pending.stageGuidance, true);
+  assert.ok(pending?.dir);
   const dir = pending.dir;
   const limit = Date.now() + 8000;
   while (!existsSync(join(dir, "exit.json")) || get().running) {
@@ -152,53 +127,11 @@ async function interruptAgent(f: ReturnType<typeof lab>, stage: "maintain" | "im
 
 for (const interrupted of ["implement", "maintain"] as const)
   test(
-    "an interrupted previous-release agent consumes its exact old instructions once · " +
-      interrupted,
+    "an interrupted agent consumes its sealed receipt once on resume · " + interrupted,
     async (t) => {
       const f = lab(t, [ticket(19)], { checks: green });
       enableVerify(f);
-      const dir = await interruptAgent(f, interrupted);
-      const read = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
-      const input = read("input");
-      input.instructions =
-        interrupted === "maintain"
-          ? input.instructions.split(" This session has a hard limit")[0]
-          : input.instructions.split("Use gaps ONLY")[0] +
-            "Report any missing environmental requirements or unresolved decisions as gaps.";
-      const body = JSON.stringify(input, null, 2);
-      const job = read("job.json");
-      const {
-        command,
-        cwd,
-        timeoutSeconds,
-        kind,
-        agent,
-        repo,
-        issue,
-        stage,
-        version,
-        base,
-        head,
-        repairs,
-        repair,
-      } = job;
-      const key = digest([
-        { command, cwd, timeoutSeconds, kind, agent },
-        body,
-        read("schema.json"),
-        { repo, issue, stage, version, base, head, repairs, repair },
-      ]);
-      const descriptor = jsonText({ ...job, key });
-      writeFileSync(join(dir, "input"), body);
-      writeFileSync(join(dir, "job.json"), descriptor);
-      writeFileSync(join(dir, "exit.json"), jsonText({ ...read("exit.json"), key }));
-      legacy(f, (task) => {
-        delete task.pending!.stageGuidance;
-        task.pending!.key = key;
-        const run = task.agentRuns!.at(-1)!;
-        run.key = key;
-        run.jobHash = digestText(descriptor);
-      });
+      await interruptAgent(f, interrupted);
       const [done] = JSON.parse(f.cli("run", "--json"));
       assert.equal(done.status, "ready", done.message);
       assert.equal(f.requests().filter((r) => r.stage === interrupted).length, 1);
@@ -206,20 +139,15 @@ for (const interrupted of ["implement", "maintain"] as const)
     },
   );
 
-test("a changed maintenance timeout cannot replay a pending job or apply its edits", async (t) => {
+test("a changed maintenance timeout still consumes the matching semantic run key once", async (t) => {
   const f = lab(t, [ticket(19)], { checks: green, stageTimeoutSeconds: { maintain: 3600 } });
   enableVerify(f);
-  const dir = await interruptAgent(f, "maintain");
+  await interruptAgent(f, "maintain");
   const interrupted = JSON.parse(f.cli("show", "19", "--json"));
   assert.equal(interrupted.pending.timeoutSeconds, 3600);
   f.configure({ stageTimeoutSeconds: { maintain: 3601 } });
-  const [blocked] = JSON.parse(f.cli("run", "--json"));
-  assert.equal(blocked.status, "incomplete");
-  assert.match(blocked.message, /输入已失效/);
-  assert.ok(blocked.message.includes(dir));
-  assert.equal(blocked.head, interrupted.head);
-  assert.equal(blocked.proposal, undefined);
-  assert.equal(blocked.checks, undefined);
+  const [done] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(done.status, "ready", done.message);
   assert.equal(f.requests().filter((r) => r.stage === "maintain").length, 1);
 });
 
@@ -278,51 +206,24 @@ const mixed = `
       gaps:["unavailable second platform"],findings:[defect],risks:[]});
   }
 `;
-for (const old of [false, true])
-  test(
-    "confirmed review defects survive ancillary gaps · " + (old ? "previous release" : "new run"),
-    (t) => {
-      const f = lab(t, [ticket(22)], { checks: green, maxRepairs: old ? 0 : 1 });
-      enableVerify(f);
-      f.setup(worker + mixed + review + verification);
-      if (old) {
-        const [manual] = JSON.parse(f.cli("run", "--json"));
-        assert.equal(manual.status, "manual", manual.message);
-        legacy(f, (task) => {
-          task.status = "incomplete";
-          task.review = { ...task.review!, status: "incomplete" };
-          task.message = task.review.gaps.join("\n");
-          delete task.feedback;
-          delete task.agentRuns!.at(-1)!.gapEvidence;
-        });
-        f.configure({ maxRepairs: 1 });
-        const file = join(manual.review.dir, "report.json");
-        const original = readFileSync(file);
-        writeFileSync(file, "{}");
-        assert.match(f.invoke("retry", "22").stderr, /审查记录已变更/);
-        writeFileSync(file, original);
-        f.cli("retry", "22");
-        const queued = JSON.parse(f.cli("show", "22", "--json"));
-        assert.equal(queued.phase, "implement");
-        assert.equal(queued.repairs, 0);
-        assert.equal(queued.review, undefined);
-        assert.equal(queued.pull.draft, true);
-      }
-      const [done] = JSON.parse(f.cli("run", "--json"));
-      assert.equal(done.status, "ready", done.message);
-      assert.equal(done.repairs, 1);
-      const repairs = f.requests().filter((r) => r.stage === "implement" && r.feedback);
-      assert.equal(repairs.length, 1);
-      assert.equal(repairs[0]!.feedback.findings[0].actual, "missing");
-      assert.deepEqual(repairs[0]!.feedback.gaps, ["unavailable second platform"]);
-      const reviews = f.requests().filter((r) => r.stage === "review");
-      assert.equal(reviews.length, 2);
-      assert.notEqual(reviews[0]!.head, reviews[1]!.head);
-      assert.deepEqual(reviews[1]!.previousGaps, repairs[0]!.feedback.gaps);
-      assert.deepEqual(reviews[1]!.executedChecks, [{ name: "test", code: 0, status: "passed" }]);
-      assert.equal(JSON.parse(f.cli("audit", "22", "--json")).ok, true);
-    },
-  );
+test("confirmed review defects survive ancillary gaps", (t) => {
+  const f = lab(t, [ticket(22)], { checks: green, maxRepairs: 1 });
+  enableVerify(f);
+  f.setup(worker + mixed + review + verification);
+  const [done] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(done.status, "ready", done.message);
+  assert.equal(done.repairs, 1);
+  const repairs = f.requests().filter((r) => r.stage === "implement" && r.feedback);
+  assert.equal(repairs.length, 1);
+  assert.equal(repairs[0]!.feedback.findings[0].actual, "missing");
+  assert.deepEqual(repairs[0]!.feedback.gaps, ["unavailable second platform"]);
+  const reviews = f.requests().filter((r) => r.stage === "review");
+  assert.equal(reviews.length, 2);
+  assert.notEqual(reviews[0]!.head, reviews[1]!.head);
+  assert.deepEqual(reviews[1]!.previousGaps, repairs[0]!.feedback.gaps);
+  assert.deepEqual(reviews[1]!.executedChecks, [{ name: "test", code: 0, status: "passed" }]);
+  assert.equal(JSON.parse(f.cli("audit", "22", "--json")).ok, true);
+});
 
 test("an incomplete reviewer, a missing probe or a contradictory pass never authorize repair", (t) => {
   const f = lab(t, [ticket(81), ticket(82), ticket(83)], { checks: green });

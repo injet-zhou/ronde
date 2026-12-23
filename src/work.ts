@@ -6,7 +6,8 @@ import { mismatch, seal, sealReport } from "./evidence.ts";
 import { Effect } from "effect";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { ask, sessionAgent, stageGuidance } from "./agent.ts";
+import { digestText } from "./files.ts";
+import { ask, sessionAgent } from "./agent.ts";
 import { checkGap, type Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
 import { clean, commit, git, verifyDraft } from "./git.ts";
@@ -23,7 +24,7 @@ import {
 } from "./model.ts";
 import { codexWorkerSchema, workerSchema } from "./protocol.ts";
 import { Store } from "./store.ts";
-import { fresh } from "./sync.ts";
+import { computeRiskTier } from "./risk.ts";
 
 // File-only Workers cannot bootstrap an empty worktree. Run only the leading
 // trusted setup commands, under the check environment and normal supervision.
@@ -43,7 +44,12 @@ const prepareFiles = Effect.fn("work.prepareFiles")(function* (
     const { dir, exit } = yield* execute(
       p,
       t,
-      { cwd: t.worktree, timeoutSeconds: p.timeoutSeconds, command: check.command, kind: "check" },
+      {
+        cwd: t.worktree,
+        timeoutSeconds: p.timeoutSeconds,
+        command: check.command,
+        kind: "check",
+      },
       "",
       { checkName: check.name },
     );
@@ -60,9 +66,55 @@ const prepareFiles = Effect.fn("work.prepareFiles")(function* (
     if (t.worker?.blocked) yield* verifyDraft(p, t);
     else yield* clean(t, t.head);
     yield* attempt(() => db.save(t, "实现前环境准备 · " + check.name + " · " + dir));
-    if (stop.aborted || !(yield* fresh(p, t))) return false;
+    if (stop.aborted) return false;
   }
   return !stop.aborted;
+});
+
+export const recordAttempt = Effect.fn("attempt.record")(function* (
+  t: Task,
+  entry: {
+    stage: "check" | "review" | "verify" | "ci";
+    summary: string;
+    errorExcerpt: string;
+    signatureSource: string;
+    passedChecks?: string[];
+    checkpointHead?: string;
+  },
+) {
+  const diffStat =
+    t.base && t.head
+      ? yield* git(t.worktree, "diff", "--stat", t.base, t.head).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        )
+      : "";
+  const keyHunk =
+    t.base && t.head
+      ? yield* git(t.worktree, "diff", "--unified=2", t.base, t.head).pipe(
+          Effect.map((d) => d.slice(0, 1200)),
+          Effect.catch(() => Effect.succeed("")),
+        )
+      : "";
+  const signature = digestText(entry.stage + ":" + entry.signatureSource).slice(0, 16);
+  const next = [
+    ...(t.attempts ?? []),
+    {
+      repair: t.repairs,
+      at: new Date().toISOString(),
+      base: t.base ?? "",
+      head: t.head ?? "",
+      stage: entry.stage,
+      signature,
+      summary: entry.summary,
+      diffStat: diffStat.trim().slice(0, 800),
+      keyHunk: keyHunk || undefined,
+      errorExcerpt: entry.errorExcerpt.slice(0, 1500),
+      passedChecks: entry.passedChecks ?? [],
+      strategy: t.feedback?.strategy,
+      checkpointHead: entry.checkpointHead,
+    },
+  ];
+  t.attempts = next.slice(-10);
 });
 
 export const implement = Effect.fn("implement")(function* (p: Project, t: Task, stop: AbortSignal) {
@@ -76,14 +128,50 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
     failed(p, t, t.feedback);
     return yield* attempt(() => db.save(t, t.message));
   }
-  const agent = yield* sessionAgent(p, t, "implement");
   const previous = t.worker?.blocked;
+  if (t.feedback && t.base && t.head && t.attempts?.length) {
+    const sigs = t.attempts.map((a) => a.signature).filter((s): s is string => !!s);
+    const last = sigs.at(-1);
+    const prev = sigs.at(-2);
+    const third = sigs.at(-3);
+    const stalled = !!last && prev === last;
+    const oscillating = !!last && !!third && third === last && prev !== last;
+    if ((stalled || oscillating) && !t.pending && !previous && !t.pull) {
+      // Pick the latest checkpoint with the highest number of passing checks
+      // instead of sticking to the earliest recorded attempt. Never rewind an
+      // already-published PR branch (push enforces fast-forward only).
+      let checkpoint: string | undefined;
+      let bestScore = -1;
+      for (const rec of t.attempts) {
+        if (!rec.checkpointHead) continue;
+        const score = rec.passedChecks?.length ?? 0;
+        if (score >= bestScore) {
+          bestScore = score;
+          checkpoint = rec.checkpointHead;
+        }
+      }
+      checkpoint ??= t.base;
+      if (checkpoint && checkpoint !== t.head) {
+        yield* git(t.worktree, "reset", "--hard", checkpoint);
+        t.head = checkpoint;
+        yield* attempt(() =>
+          db.save(
+            t,
+            (oscillating ? "检测到交替震荡" : "检测到连续相同失败无进展") +
+              "，已回退到干净基线 " +
+              checkpoint!.slice(0, 12),
+            false,
+          ),
+        );
+      }
+    }
+  }
+  const agent = yield* sessionAgent(p, t, "implement");
   if (fileToolsOnly(agent) && t.pending?.kind !== "agent" && !(yield* prepareFiles(p, t, stop)))
     return;
   if (previous && !t.pending) yield* verifyDraft(p, t);
   if (stop.aborted && !t.pending) return;
   yield* attempt(p.assertConfig);
-  const guided = stageGuidance(t);
   const { result, dir, driver, workspace } = yield* ask(
     p,
     t,
@@ -98,22 +186,21 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
           : "") +
       "Leave edits uncommitted. Do not weaken tests or edit verificationPaths. Rule updates have a dedicated stage. The scheduler runs required checks. " +
       "If fulfilling the issue or repair specifically requires updating verificationPaths, set needsRuleUpdate to true and describe the necessary change in summary. If only those files need to change, leave the tree clean. Otherwise set needsRuleUpdate to false. " +
-      (guided
-        ? "Use gaps ONLY for blockers that prevent completing the requested implementation, such as a required decision or a missing input. " +
-          "Put limitations, deployment prerequisites, unrelated skipped tests, known risks and explicit non-goals in summary. " +
-          "The scheduler runs setup and required checks after implementation. Independent acceptance owns the evidence for each requirement, including browser measurements. Do not count these later steps as implementation gaps. Never claim unexecuted checks passed. " +
-          "If tests need authorized changes, set needsRuleUpdate and identify the affected checks in summary. Fix defects in the implementation itself. " +
-          (previous
-            ? "Continue from the existing edits in this worktree. Reassess the previous report under these rules, preserve completed work and resolve any remaining blockers."
-            : "")
-        : "Report any missing environmental requirements or unresolved decisions as gaps."),
+      "Use gaps ONLY for blockers that prevent completing the requested implementation, such as a required decision or a missing input. " +
+      "Put limitations, deployment prerequisites, unrelated skipped tests, known risks and explicit non-goals in summary. " +
+      "The scheduler runs setup and required checks after implementation. Independent acceptance owns the evidence for each requirement, including browser measurements. Do not count these later steps as implementation gaps. Never claim unexecuted checks passed. " +
+      "If tests need authorized changes, set needsRuleUpdate and identify the affected checks in summary. Fix defects in the implementation itself. " +
+      (previous
+        ? "Continue from the existing edits in this worktree. Reassess the previous report under these rules, preserve completed work and resolve any remaining blockers."
+        : ""),
     {
       spec: t.spec,
       feedback: t.feedback,
       repair,
       checks: p.checks,
       verificationPaths: protectedPaths(p),
-      ...(guided && previous
+      ...(t.attempts?.length ? { attemptLedger: t.attempts } : {}),
+      ...(previous
         ? {
             previousAttempt: {
               summary: t.worker!.summary,
@@ -145,6 +232,9 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
   if (head === t.base && !result.needsRuleUpdate)
     return yield* problem("本次执行没有形成可交付的变更");
   t.head = head;
+  if (t.base) {
+    t.riskTier = yield* computeRiskTier(p, t.worktree, t.base, head, !!t.spec?.design?.directions.length);
+  }
   if (p.coordinator) t.contentTree = yield* git(t.worktree, "rev-parse", head + "^{tree}");
   if (result.needsRuleUpdate) t.ruleRequest = { summary: result.summary, feedback: t.feedback };
   else delete t.ruleRequest;
@@ -180,13 +270,39 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
   );
 });
 
-function tail(path: string) {
+export function structuredExcerpt(path: string, maxBytes = 4096) {
   const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;
-    const buffer = Buffer.alloc(Math.min(size, 4096));
-    const n = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    return (size > buffer.length ? "…\n" : "") + buffer.subarray(0, n).toString("utf8").trim();
+    if (size === 0) return "";
+    if (size <= maxBytes) {
+      const buf = Buffer.alloc(size);
+      const n = readSync(fd, buf, 0, size, 0);
+      return buf.subarray(0, n).toString("utf8").trim();
+    }
+    // Read head + tail window so the first error and final summary are never dropped.
+    const headLen = Math.min(size, Math.floor(maxBytes * 0.45));
+    const tailLen = Math.min(size - headLen, Math.floor(maxBytes * 0.35));
+    const headBuf = Buffer.alloc(headLen);
+    const tailBuf = Buffer.alloc(tailLen);
+    const hn = readSync(fd, headBuf, 0, headLen, 0);
+    const tn = readSync(fd, tailBuf, 0, tailLen, size - tailLen);
+    const headText = headBuf.subarray(0, hn).toString("utf8").trim();
+    const tailText = tailBuf.subarray(0, tn).toString("utf8").trim();
+    // Scan full log (up to 512 KiB) for explicit failure lines to list failed cases concisely.
+    const scanLen = Math.min(size, 512 * 1024);
+    const scanBuf = Buffer.alloc(scanLen);
+    const sn = readSync(fd, scanBuf, 0, scanLen, 0);
+    const lines = scanBuf.subarray(0, sn).toString("utf8").split(/\r?\n/);
+    const failed = lines
+      .filter((l) => /^\s*(?:not ok\s+|✖|×|--- FAIL:|FAILED\s+|AssertionError|Error:|.*error TS\d+)/i.test(l))
+      .slice(0, 12);
+    const caseBudget = Math.max(0, maxBytes - Buffer.byteLength(headText) - Buffer.byteLength(tailText) - 48);
+    const casesText = failed.length && caseBudget > 0 ? failed.join("\n").slice(0, caseBudget) : "";
+    return [headText, casesText ? "--- 失败项 ---\n" + casesText : "", "…", tailText]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, maxBytes);
   } finally {
     closeSync(fd);
   }
@@ -197,7 +313,6 @@ export const checks = Effect.fn("checks")(function* (p: Project, t: Task, stop: 
 
   if (!t.checks || !current(t, t.checks))
     t.checks = { ...binding(t), status: "incomplete", items: [] };
-  let completed = false;
   // A targeted command is feedback only. It has its own receipt, after
   // prerequisite setup and before the ordered, unmodified full pipeline.
   const target =
@@ -214,18 +329,28 @@ export const checks = Effect.fn("checks")(function* (p: Project, t: Task, stop: 
     );
   for (const check of pipeline) {
     if (t.checks.items.some((i) => i.name === check.name && i.status === "passed")) continue;
-    if (stop.aborted || (completed && !(yield* fresh(p, t)))) return;
+    if (stop.aborted) return;
     if (!t.pending) yield* clean(t, t.head);
     if (stop.aborted) return;
     const { dir, exit } = yield* execute(
       p,
       t,
-      { cwd: t.worktree, timeoutSeconds: p.timeoutSeconds, command: check.command, kind: "check" },
+      {
+        cwd: t.worktree,
+        timeoutSeconds: p.timeoutSeconds,
+        command: check.command,
+        kind: "check",
+      },
       "",
       { checkName: check.name },
     );
     const output = yield* attempt(() =>
-      [exit.error, exit.signal, tail(join(dir, "stdout.log")), tail(join(dir, "stderr.log"))]
+      [
+        exit.error,
+        exit.signal,
+        structuredExcerpt(join(dir, "stdout.log")),
+        structuredExcerpt(join(dir, "stderr.log")),
+      ]
         .filter(Boolean)
         .join("\n"),
     );
@@ -278,17 +403,34 @@ export const checks = Effect.fn("checks")(function* (p: Project, t: Task, stop: 
       );
     if (status === "failed") {
       const retest = t.retest;
+      const passedChecks = t.checks.items
+        .filter((i) => i.status === "passed")
+        .map((i) => i.name);
+      yield* recordAttempt(t, {
+        stage: "check",
+        summary: description,
+        errorExcerpt: output,
+        signatureSource: check.name + ":" + (output.split("\n").find((l) => l.trim()) ?? exit.code),
+        passedChecks,
+        checkpointHead: passedChecks.length > 0 ? t.head : undefined,
+      });
       failed(p, t, { stage: "check", summary: description + "\n" + output, checks: [item] });
       if (check === quick) t.retest = retest;
       yield* attempt(() => db.save(t, "检查失败 · " + dir));
       return;
     }
     yield* attempt(() => db.save(t, "检查通过 · " + description + " · " + dir));
-    completed = true;
   }
   const gap = checkGap(p);
   if (gap) return yield* problem(gap);
   t.checks.status = "passed";
-  t.phase = "publish";
+  // When incremental base revalidation kept valid review & verification verdicts
+  // AND the remote draft PR already matches t.head, go straight to gate.
+  // If prepare() created a new clean merge commit, publish pushes it first and jumps to gate.
+  const reviewValid = current(t, t.review) && t.review?.status === "passed";
+  const verifyValid =
+    current(t, t.verification) &&
+    (t.verification?.status === "passed" || t.verification?.status === "skipped");
+  t.phase = t.pull && t.pull.head === t.head && reviewValid && verifyValid ? "gate" : "publish";
   yield* attempt(() => db.save(t, "仓库检查通过"));
 });

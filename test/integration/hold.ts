@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Task } from "../../src/model.ts";
+import { hydrateTaskRow } from "../../src/store.ts";
 import { entrypoint, type lab } from "../fixture.ts";
 
 export function watchOptions(argv: string[]) {
@@ -42,11 +43,18 @@ export async function hold(
   const db = new DatabaseSync(join(f.data, "state.sqlite"), { readOnly: true });
   db.exec("PRAGMA busy_timeout=5000");
   const view = db.prepare(
-    "SELECT document, (SELECT count(*) FROM leases) AS active FROM tasks WHERE number=7",
+    "SELECT *, (SELECT count(*) FROM leases) AS active FROM tasks WHERE number=7",
   );
   const snapshot = () => {
     const row = view.get()!;
-    return { task: JSON.parse(String(row.document)) as Task, active: row.active };
+    return {
+      task: hydrateTaskRow(
+        db,
+        String(row.repo),
+        row as unknown as Parameters<typeof hydrateTaskRow>[2],
+      ),
+      active: row.active,
+    };
   };
   const report = join(f.data, "reports", "overview.html");
   const log = join(f.root, "watch-errors.ndjson");

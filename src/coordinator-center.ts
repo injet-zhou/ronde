@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Project } from "./config.ts";
-import { isDiagnosis, type Coordination } from "./coordination.ts";
+import { isIncident, type Coordination } from "./coordination.ts";
 import { autonomous, type Task } from "./model.ts";
 import { repositoryKey } from "./hosting.ts";
 
@@ -60,12 +60,11 @@ export function summarize(
   const byIssue = Map.groupBy(records, (r) => r.number);
   const rows = db
     .prepare(
-      `SELECT number,json_extract(document,'$.status') status,
-    json_extract(document,'$.intent.mode') intent,json_extract(document,'$.phase') phase,
-    json_extract(document,'$.createdAt') created,json_extract(document,'$.updatedAt') updated,
-    json_extract(document,'$.tokens') tokens,json_extract(document,'$.unknownUsage') missing,
-    json_extract(document,'$.trial.regression') regression,
-    (SELECT min(at) FROM events WHERE repo=t.repo AND number=t.number AND status='ready') ready
+      `SELECT number, status, intent_mode AS intent, phase,
+    created_at AS created, updated_at AS updated,
+    tokens, unknown_usage AS missing,
+    json_extract(state_json,'$.trial.regression') AS regression,
+    (SELECT min(at) FROM events WHERE repo=t.repo AND number=t.number AND status='ready') AS ready
     FROM tasks t WHERE repo=? AND (? IS NULL OR number=?) ORDER BY number`,
     )
     .all(repo, id ?? null, id ?? null);
@@ -108,13 +107,11 @@ export function summarize(
                         ? "等待远端恢复"
                         : current?.status === "scheduled"
                           ? "等待协调动作"
-                          : current?.status === "diagnosing"
-                            ? "只读诊断中"
-                            : status === "queued"
-                              ? running.size >= p.maxWorkers
-                                ? "等待执行名额"
-                                : "等待调度"
-                              : (current?.reason ?? "等待人工核对");
+                          : status === "queued"
+                            ? running.size >= p.maxWorkers
+                              ? "等待执行名额"
+                              : "等待调度"
+                            : (current?.reason ?? "等待人工核对");
     return {
       number,
       phase: String(row.phase),
@@ -133,7 +130,7 @@ export function summarize(
       regression: row.regression === null ? null : String(row.regression),
     };
   });
-  const incidents = records.filter((r) => isDiagnosis(r) || r.kind === "interrupted");
+  const incidents = records.filter((r) => isIncident(r) || r.kind === "interrupted");
   const recovered = incidents.filter(
     (r) =>
       r.status === "verified" &&
@@ -282,9 +279,7 @@ export function centerText(center: ReturnType<import("./store.ts").Ledger["cente
           r.decision.verify +
           " · " +
           r.decision.stop,
-        "  证据 " +
-          r.decision.evidence.join("、") +
-          (r.diagnostic ? " · 诊断 " + usage(r.usage.tokens, r.usage.unknown) : ""),
+        "  证据 " + r.decision.evidence.join("、"),
         ...(r.dispatch ? ["  派发 " + r.dispatch.id + " · 事件 " + r.dispatch.event] : []),
         ...(receipt
           ? [
@@ -300,16 +295,6 @@ export function centerText(center: ReturnType<import("./store.ts").Ledger["cente
           : []),
       ];
     }),
-    ...center.improvements.map(
-      (i) =>
-        "改进 " +
-        i.fault +
-        " · " +
-        i.status +
-        " · " +
-        (i.reason ?? i.patch ?? i.at) +
-        (i.rollback ? " · 回退 " + i.rollback : ""),
-    ),
     ...center.releases.map(
       (r) =>
         "发布 " +

@@ -5,7 +5,9 @@ import { Effect } from "effect";
 import type { Project } from "./config.ts";
 import { attempt, problem, Problem } from "./errors.ts";
 import { Forge } from "./forge.ts";
-import { digest } from "./files.ts";
+import { isDeepStrictEqual } from "node:util";
+import { existsSync } from "node:fs";
+import { assessBaseAdvance } from "./base-invalidation.ts";
 import { observedHead, ensureBase, fetchBase, remoteBase, validateRemote } from "./git.ts";
 import { queue, reconcile, incomingHead } from "./reconcile.ts";
 import { withdraw } from "./withdraw.ts";
@@ -124,7 +126,14 @@ const observe = Effect.fn("observe")(function* (
 ) {
   const forge = yield* Forge;
   const db = yield* Store;
-  const before = digest(t);
+  // state is derived on persist; compare deep equality so key ordering from
+  // SQLite or forge Schema decoding never triggers spurious revisions.
+  const withoutState = (task: Task) => {
+    const { state: _state, ...rest } = task;
+    return rest;
+  };
+  const before = structuredClone(withoutState(t));
+  const changedSinceStart = () => !isDeepStrictEqual(withoutState(t), before);
   let readFailure = false;
   const n = t.issue.number;
   // A truncated connection can hide native dependencies or the selected
@@ -163,7 +172,7 @@ const observe = Effect.fn("observe")(function* (
   const pullError = snapshot.pullErrors?.get(n);
   if (pullError) {
     hold(t, "paused", `无法确认原 ${pullLabel(p)}，暂停同步 · ` + pullError, "pull");
-    if (digest(t) !== before) yield* attempt(() => db.save(t, t.message));
+    if (changedSinceStart()) yield* attempt(() => db.save(t, t.message));
     return;
   }
   const wasPending = t.status === "pending";
@@ -193,10 +202,56 @@ const observe = Effect.fn("observe")(function* (
   const revoke = edited && t.mcp && t.mcp.mode !== "off";
   if (revoke) t.mcp = disabled;
   const policy = p.policyKey;
-  const changed = t.base && (base !== t.base || incoming || t.policy !== policy);
+  const baseMoved = !!t.base && base !== t.base;
+  const changed = t.base && (baseMoved || incoming || t.policy !== policy);
   if (issue) t.issue = issue;
   if (incoming) t.incoming = pr.head;
-  yield* reconcile(t, deps, !!edited, !!changed);
+  let incrementalClean = false;
+  const priorBase = t.base;
+  const priorReview = t.review;
+  const priorVerification = t.verification;
+  if (
+    baseMoved &&
+    !incoming &&
+    t.policy === policy &&
+    !edited &&
+    String(deps) === String(t.dependencies) &&
+    !t.pending &&
+    !p.strictBaseRevalidation &&
+    t.head &&
+    priorReview?.status === "passed" &&
+    current(t, priorReview)
+  ) {
+    const check = yield* assessBaseAdvance(
+      existsSync(t.worktree) ? t.worktree : p.root,
+      p.data,
+      t.base!,
+      t.head,
+      base,
+      t.spec?.scope,
+    );
+    incrementalClean = check.clean;
+  }
+  yield* reconcile(t, deps, !!edited, !!changed, {
+    incrementalClean,
+    newBase: incrementalClean ? base : undefined,
+  });
+  if (incrementalClean && priorBase && t.base === base) {
+    if (priorReview?.status === "passed") {
+      t.review = {
+        ...priorReview,
+        base,
+        reboundFrom: priorReview.reboundFrom ?? priorBase,
+      };
+    }
+    if (priorVerification?.status === "passed" || priorVerification?.status === "skipped") {
+      t.verification = {
+        ...priorVerification,
+        base,
+        reboundFrom: priorVerification.reboundFrom ?? priorBase,
+      };
+    }
+  }
   t.policy = policy;
   if (t.pull && (!pr || pr.state !== "open" || pr.base !== p.base)) {
     hold(t, "paused", `原 ${pullLabel(p)} 缺失、已关闭或目标分支不匹配`, "pull");
@@ -274,12 +329,12 @@ const observe = Effect.fn("observe")(function* (
     }
   }
   if (pr?.state === "open" && t.status !== "ready" && (!pr.draft || claimsReadiness(pr.body))) {
-    if (digest(t) !== before)
+    if (changedSinceStart())
       yield* attempt(() => db.save(t, "撤销待合并状态", readFailure ? false : undefined));
     t.pull = yield* withdraw(t, pr);
     if (t.pull.state === "merged" && t.pull.base === p.base) yield* complete(p, t, t.pull, issue);
   }
-  if (digest(t) !== before)
+  if (changedSinceStart())
     yield* attempt(() =>
       db.save(
         t,

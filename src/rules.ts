@@ -2,17 +2,28 @@ import { lstatSync } from "node:fs";
 import { problem } from "./errors.ts";
 import { digest, readText } from "./files.ts";
 import { binding, current, type RuleProposal, type Task } from "./model.ts";
+import type { InvariantReport } from "./invariants.ts";
 
-// An insertion can disable old checks without removing a single line. Inspect
-// added statements and the unchanged context that follows them. These signals
-// supplement the maintainer's judgment, which can also require approval.
-function inspect(content: string, stats: string) {
+// Conservative text inspection applies ONLY to protected files that cannot be
+// behaviorally proven by executing `base` tests on `HEAD` (e.g. Markdown skills,
+// empty markers, or scripts not invoked by any configured non-setup check).
+function inspectUnproven(
+  content: string,
+  stats: string,
+  proven: ReadonlySet<string>,
+) {
   const reasons = new Set<string>();
+  const binaryFiles = new Set<string>();
   let removed = 0;
   for (const row of stats.split("\0").filter(Boolean)) {
-    const deleted = row.split("\t")[1];
-    if (!/^\d+$/.test(deleted ?? "")) reasons.add("涉及二进制规则文件或无法逐行核对的改动");
-    else removed += Number(deleted);
+    const [addedCol, deletedCol, fileCol] = row.split("\t");
+    const file = fileCol ?? "";
+    if (!/^\d+$/.test(deletedCol ?? "") || !/^\d+$/.test(addedCol ?? "")) {
+      binaryFiles.add(file);
+      reasons.add("涉及二进制规则文件或无法逐行核对的改动");
+    } else if (!proven.has(file)) {
+      removed += Number(deletedCol);
+    }
   }
   if (removed > 0) reasons.add("补丁将删除或替换 " + removed + " 行既有内容");
   const skip =
@@ -25,11 +36,17 @@ function inspect(content: string, stats: string) {
     /^\s*(?:(?:if|unless|else|elif|return|continue|break|try|catch|except|pass|exit|throw|while|for)\b|#\s*(?:if|pragma)|\/\*|<!--|"""|'''|@)/;
   let inside = false;
   let possibleGuard = false;
+  let currentProven = false;
   for (const line of content.split("\n")) {
     if (line.startsWith("diff --git ")) {
       inside = false;
       possibleGuard = false;
+      const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+      const file = match?.[2] ?? match?.[1] ?? "";
+      currentProven = proven.has(file) && !binaryFiles.has(file);
+      continue;
     }
+    if (currentProven) continue;
     if (!inside && line.startsWith("deleted file mode "))
       reasons.add("删除了验证文件，空文件也可能决定检查是否运行");
     if (!inside && line === "GIT binary patch")
@@ -55,22 +72,47 @@ function inspect(content: string, stats: string) {
   return reasons;
 }
 
+// Deterministic behavioral proof replaces brittle text heuristics (removed > 0, if/for/try/*)
+// for every protected test file actually executed by repository checks on HEAD.
+// Interrupt a human when existing tests genuinely break against HEAD, or when an
+// unproven/doc/binary protected file shows signs of weakening or deletion.
 export function approvalReasons(
   proposal: RuleProposal,
   sections: ReadonlyMap<string, { label: string; stats: string }>,
+  invariants?: InvariantReport,
 ) {
   const reasons: string[] = [];
-  if (proposal.changes.some((c) => c.relaxes)) reasons.push("维护会话提示可能放宽原有断言");
+  const proven = new Set(invariants?.provenFiles ?? []);
+  if (invariants) {
+    if (invariants.binaryProtectedFiles.length) {
+      reasons.push("涉及二进制规则文件: " + invariants.binaryProtectedFiles.join("、"));
+    }
+    if (invariants.oldAssertionsFailed.length) {
+      for (const fail of invariants.oldAssertionsFailed) {
+        reasons.push(
+          `既有测试在 HEAD 实现上失败 · ${fail.check} (退出码 ${fail.code ?? "—"}): ${fail.summary.split("\n")[0] ?? ""}`,
+        );
+      }
+    }
+    const unprovenDeleted = invariants.deletedProtectedFiles.filter((f) => !proven.has(f));
+    if (unprovenDeleted.length && !sections.size) {
+      reasons.push("删除了无法自动校验的验证文件: " + unprovenDeleted.join("、"));
+    }
+  }
+  if (proposal.changes.some((c) => c.relaxes && !proven.has(c.path))) {
+    reasons.push("维护会话提示可能放宽原有断言");
+  }
   for (const [patch, section] of sections) {
     const prefix = sections.size > 1 ? "对照" + section.label + " · " : "";
-    for (const reason of inspect(patch, section.stats)) reasons.push(prefix + reason);
+    for (const reason of inspectUnproven(patch, section.stats, proven)) {
+      const candidate = prefix + reason;
+      if (!reasons.includes(candidate)) reasons.push(candidate);
+    }
   }
   return reasons;
 }
 
 export function approvalToken(t: Task, proposal: RuleProposal, patch: string) {
-  // Two checks can propose identical bytes at the same commit. Approval
-  // belongs to the reviewed proposal and policy, including after rejection.
   return digest([binding(t), t.policy, proposal.dir, proposal.candidate, proposal.changes, patch]);
 }
 

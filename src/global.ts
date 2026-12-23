@@ -1,4 +1,4 @@
-import { Effect, Layer, FiberSet } from "effect";
+import { Effect, Layer, FiberSet, Queue } from "effect";
 import { run, watch, untilStopped, pollRepository } from "./engine.ts";
 import { attempt, problem } from "./errors.ts";
 import { Forge } from "./forge.ts";
@@ -8,6 +8,9 @@ import { safe } from "./presentation.ts";
 import { reportWriter } from "./reader.ts";
 import { Store } from "./store.ts";
 import { WorkerPool } from "./worker-pool.ts";
+import { startDaemon } from "./daemon.ts";
+import { watch as watchDir } from "node:fs";
+import { dirname } from "node:path";
 
 type Options = {
   json?: boolean;
@@ -110,8 +113,37 @@ export const globalRun = Effect.fn("globalRun")(function* (
   if (options.watch) {
     yield* Effect.scoped(
       Effect.gen(function* () {
+        const daemonStop = new AbortController();
+        const combined = AbortSignal.any([stop, daemonStop.signal]);
+        const daemon = yield* Effect.tryPromise({
+          try: () =>
+            startDaemon(dirname(file), {
+              active: () => slots.active,
+              limit: () => slots.limit,
+              stop: () => daemonStop.abort("daemon-stop"),
+            }),
+          catch: (e) => problem(e instanceof Error ? e.message : String(e)),
+        });
+        yield* Effect.addFinalizer(() => Effect.promise(() => daemon.close()));
+        const changed = yield* Queue.dropping<void>(1);
+        const watcher = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            try {
+              const handle = watchDir(dirname(file), () => {
+                Queue.offerUnsafe(changed, undefined);
+              });
+              handle.unref();
+              return handle;
+            } catch {
+              return undefined;
+            }
+          }),
+          (handle) => Effect.sync(() => handle?.close()),
+        );
+        void watcher;
         const running = yield* FiberSet.make<void, never>();
-        while (!stop.aborted) {
+        while (!combined.aborted) {
+          daemon.touch();
           const added = yield* attempt(registry.reload).pipe(
             Effect.tapError(() => FiberSet.awaitEmpty(running)),
           );
@@ -124,7 +156,10 @@ export const globalRun = Effect.fn("globalRun")(function* (
             publish(display(snapshot(), options.json));
             dirty = false;
           }
-          yield* Effect.raceFirst(Effect.sleep(500), untilStopped(stop));
+          yield* Effect.raceFirst(
+            Queue.take(changed),
+            Effect.raceFirst(Effect.sleep(5000), untilStopped(combined)),
+          );
         }
         yield* FiberSet.awaitEmpty(running);
       }),

@@ -89,7 +89,7 @@ test("installed watchers hand off a live implementation, an approval and a missi
   const db = new DatabaseSync(join(f.data, "state.sqlite"), { readOnly: true });
   db.exec("PRAGMA busy_timeout=5000");
   const settled = db.prepare(
-    "SELECT document FROM tasks WHERE number=? AND NOT EXISTS (SELECT 1 FROM leases WHERE number=tasks.number)",
+    "SELECT * FROM tasks WHERE number=? AND NOT EXISTS (SELECT 1 FROM leases WHERE number=tasks.number)",
   );
   const errors = join(f.root, "errors.log");
   let index = 0;
@@ -264,11 +264,11 @@ test("installed watchers hand off a live implementation, an approval and a missi
     const audit = JSON.parse(f.cli("audit", "--json"));
     assert.equal(audit.records, cycles * 4);
     assert.equal(audit.files, cycles * 27);
-    assert.equal(audit.legacyReceipts, 0);
+    assert.equal(audit.ok, true);
     assert.equal(audit.empty + audit.affected, 0);
     assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-    assert.equal(db.prepare("SELECT count(*) AS n FROM versions").get()?.n, cycles * 3);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM task_specs").get()?.n, cycles * 3);
     assert.equal(db.prepare("SELECT count(*) AS n FROM leases").get()?.n, 0);
     assert.equal(f.git("status", "--porcelain"), "");
     assert.equal(readFileSync(errors, "utf8"), "");
