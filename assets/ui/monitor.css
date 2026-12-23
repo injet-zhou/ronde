@@ -101,6 +101,9 @@ body.dark {
   background: var(--soft);
   box-shadow: none;
 }
+.dark ::selection {
+  background: #a79aff40;
+}
 .page {
   background: var(--surface);
   scrollbar-gutter: stable both-edges;
@@ -126,6 +129,7 @@ body.dark {
   line-height: 1.4;
   letter-spacing: -0.9px;
   font-weight: 610;
+  text-wrap: balance;
 }
 .page-heading p {
   font-size: 13px;
@@ -1110,9 +1114,11 @@ body.focused #fleet-list {
 .coord-heading h1 {
   font-size: 24px;
   letter-spacing: -0.03em;
+  text-wrap: balance;
 }
 .coord-heading h2 {
   font-size: 17px;
+  text-wrap: balance;
 }
 .coord-heading span,
 .coord-page small,
@@ -1215,15 +1221,17 @@ body.focused #fleet-list {
   color: var(--secondary);
 }
 .coord-stop {
-  padding: 12px;
+  padding: 12px 16px;
   color: var(--red);
-  border-left: 3px solid currentColor;
-  background: var(--soft);
+  border: 1px solid #f1d4d1;
+  border-radius: 10px;
+  background: #fff4f3;
 }
 .coord-record {
   margin-top: 12px;
   background: var(--soft);
-  border-left: 2px solid var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 10px;
   padding: 12px 16px;
   overflow-wrap: anywhere;
   font-size: 13px;

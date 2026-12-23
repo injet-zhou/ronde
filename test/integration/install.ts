@@ -64,7 +64,7 @@ export function installPackage(t: TestContext, prefix = "ronde-package-") {
 }
 
 export async function openWorkbench<
-  M extends "--example" | "--live" | { registry: string; manage?: boolean },
+  M extends "--example" | "--live" | "--manage" | { registry: string; manage?: boolean },
 >(t: TestContext, entry: string, cwd: string, env: NodeJS.ProcessEnv, mode: M) {
   const flags =
     typeof mode === "string"

@@ -76,6 +76,7 @@ export function issueQueue(p: Project, tracked: Task[], prior: KnownDependencies
 export function remoteSnapshot(
   readIssues: Repository["snapshot"],
   find: Repository["find"],
+  findUnpublished?: (t: Task, closing?: number) => ReturnType<Repository["find"]>,
 ): Repository["snapshot"] {
   return Effect.fn("forge.snapshot")(function* (
     tracked: Task[],
@@ -83,17 +84,30 @@ export function remoteSnapshot(
     focused = false,
   ) {
     const state = yield* readIssues(tracked, prior, focused);
-    const active = tracked.filter((t) => t.status !== "done" && (t.pull || t.phase === "publish"));
+    const active = tracked.filter(
+      (t) =>
+        t.status !== "done" &&
+        (t.pull ||
+          t.phase === "publish" ||
+          (findUnpublished &&
+            state.issues.has(t.issue.number) &&
+            !state.issueErrors?.has(t.issue.number))),
+    );
     const pullErrors = new Map<number, string>();
     const pulls = yield* Effect.forEach(
       active,
-      (t) =>
-        find(t).pipe(
+      (t) => {
+        const read =
+          !t.pull && findUnpublished
+            ? findUnpublished(t, state.closingPulls?.get(t.issue.number))
+            : find(t);
+        return read.pipe(
           Effect.catch((error) => {
             pullErrors.set(t.issue.number, error.message);
             return Effect.succeed(undefined);
           }),
-        ),
+        );
+      },
       { concurrency: 4 },
     );
     return { ...state, pullErrors, pulls: pulls.filter((pr): pr is Pull => !!pr) };

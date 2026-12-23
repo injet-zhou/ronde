@@ -80,6 +80,20 @@ test("a clear goal with an open implementation sharpens once and versions the ma
   assert.equal(first.design.proposal, "3 steps");
 });
 
+test("sharpen without a visual choice allows an empty page", (t) => {
+  const f = lab(t, [ticket(4)]);
+  f.setup(`
+    if(stage==="assess")reply({...assessment,changeClear:false});
+    if(stage==="sharpen")reply({
+      draft,currentPath:"5 steps",proposal:"3 steps",comparison:"compare step count",page:"",directions:[]
+    });
+  `);
+  const [task] = JSON.parse(f.cli("run", "--plan", "--json"));
+  assert.equal(task.status, "queued", task.message);
+  assert.equal(task.phase, "implement");
+  assert.equal(task.spec.design.page, "");
+});
+
 test("malformed Agent output reports its evidence path and leaves unrelated issues running", (t) => {
   const f = lab(t, [ticket(14), ticket(15)]);
   f.setup(`if(issue.number===14){console.log("unstructured");process.exit(0);}`);

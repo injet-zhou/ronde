@@ -4,6 +4,7 @@ import {
   $$,
   app,
   activeJob,
+  taskJobLabel,
   activeStep,
   byId,
   selected,
@@ -86,21 +87,24 @@ const go = (tab, text) =>
   `<button class="link" data-do="tab" data-tab="${tab}">${h(text)}${icon("next", 14)}</button>`;
 const action = (key, text, name, cls = "secondary", more = "") =>
   `<button class="${cls}" data-do="${key}" ${more}>${name ? icon(name, 15) : ""}${h(text)}</button>`;
-const job = (key, text) =>
-  action(
+const job = (key, text) => {
+  if (key === "sync" && activeJob()?.action === "sync")
+    return action("job", "同步中", "running", "secondary", 'data-job="sync" disabled');
+  return action(
     key === "sync" ? "job" : "task-job",
     text,
     key === "sync" ? "refresh" : "play",
     "secondary",
     `data-job="${key}"`,
   );
+};
 const pending = (s, i) => (s?.questions?.length && i === undefined ? s.questions.length : 0);
 const prLink = (t) => (t.pr ? gitLink("pull", t.pr.number, pullLabel(t.pr.number)) : "");
 const title = (str, extra = "") => `<div class="spread"><h2>${h(str)}</h2>${extra}</div>`;
 
 function heading(t) {
   const top = byId("detail-top");
-  const key = [sig(t), app.expanded, app.inspecting, narrow()].join("/");
+  const key = [sig(t), taskJobLabel(t), app.expanded, app.inspecting, narrow()].join("/");
   if (key !== top.dataset.key) {
     const old = top.dataset.id;
     top.dataset.key = key;
@@ -391,14 +395,16 @@ function handoff(t) {
 }
 function statusPanel(t) {
   const request = activeJob(t.id);
-  if (request && !t.running)
+  if (request && !t.running && t.status === "queued")
     return (
       alert(
         request.stopping
           ? "正在停止派发"
-          : request.action === "sync"
-            ? "正在同步任务"
-            : "已提交，正在同步或等待执行槽位。",
+          : request.submitting
+            ? "正在提交任务…"
+            : request.action === "sync"
+              ? "正在同步任务"
+              : "已提交，正在同步或等待执行槽位。",
         "running",
         "clock",
       ) + action("job-details", "查看执行记录", "history")
@@ -937,10 +943,12 @@ export function renderDetail() {
   if (loading && !app.detailError && view === lastView && app.detail?.id === current.id) return;
   const related = tasks()
     .filter((row) => row.dependencies.includes(current.id) || current.dependencies.includes(row.id))
-    .map(sig);
+    .map((row) => sig(row) + taskJobLabel(row));
   const step = activeStep(current);
   const next = [
     view,
+    taskJobLabel(current),
+    activeJob()?.action,
     activeJob(current.id)?.id,
     activeJob(current.id)?.stopping,
     step?.run,

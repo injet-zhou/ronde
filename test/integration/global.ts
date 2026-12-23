@@ -162,7 +162,26 @@ for (const engine of process.argv.includes("--all") ? [chromium, firefox, webkit
       await page.getByLabel("选择全部仓库").check();
       await page.getByLabel("调度操作").selectOption("plan");
       await page.getByRole("button", { name: "调度所选仓库" }).click();
-      await page.locator("#confirm").click();
+      const submit = Promise.withResolvers<void>();
+      await page.route(
+        "**/api/jobs",
+        async (route) => {
+          await submit.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      try {
+        await page.locator("#confirm").click();
+        await page.locator("#modal").waitFor({ state: "hidden" });
+        assert.equal(
+          await page.locator(".job-state.active").filter({ hasText: "提交中" }).count(),
+          2,
+        );
+        assert.ok(await page.locator("#schedule").isDisabled());
+      } finally {
+        submit.resolve();
+      }
       await page.locator("#task-list a").first().waitFor();
       await page.getByText("Beta", { exact: true }).waitFor();
       assert.equal(await page.locator("[data-choice]:checked").count(), 0);

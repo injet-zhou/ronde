@@ -75,9 +75,11 @@ function facts(p: Project, t: Task, r: Coordination, history: Coordination[]) {
     remaining: {
       repairs: p.maxRepairs - t.repairs,
       tokens:
-        (p.coordinator?.maxTokens ?? 2_000_000) -
-        t.tokens -
-        history.reduce((n, x) => n + x.usage.tokens, 0),
+        p.coordinator?.maxTokens === undefined
+          ? null
+          : p.coordinator.maxTokens -
+            t.tokens -
+            history.reduce((n, x) => n + x.usage.tokens, 0),
       diagnoses: Math.max(
         0,
         (p.coordinator?.maxDiagnoses ?? 12) - history.filter(isDiagnosis).length,

@@ -95,8 +95,8 @@ const current = Effect.fn("gitlab.pipelineHead")(function* (
 });
 
 export function gitlab(p: Project): Repository {
-  const { find, draft, publish } = mergeRequests(p);
-  const snapshot = remoteSnapshot((...args) => gitlabIssues(p, ...args), find);
+  const { find, findUnpublished, draft, publish } = mergeRequests(p);
+  const snapshot = remoteSnapshot((...args) => gitlabIssues(p, ...args), find, findUnpublished);
   const policy = gitlabProject(p);
   const required = new Set(p.requiredContexts);
   const root = gitlabInstance(p.gitlabUrl) + "/" + p.repo + "/-/";

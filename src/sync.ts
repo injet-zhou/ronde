@@ -70,6 +70,7 @@ const complete = Effect.fn("merge.confirm")(function* (
   t.status = "done";
   t.mergedAt = pr.mergedAt ?? new Date().toISOString();
   t.message = "已合入 " + pr.base + (t.mergeWarning ? " · " + t.mergeWarning : "");
+  delete t.pendingCreate;
   delete t.hold;
 });
 
@@ -131,7 +132,11 @@ const observe = Effect.fn("observe")(function* (
   const partial = snapshot.issues.has(n) && snapshot.issueErrors?.get(n);
   const issue = partial ? undefined : snapshot.issues.get(n);
   const observed = snapshot.pulls.find(
-    (r) => r.issue === n && r.branch === t.branch && (!t.pull || t.pull.number === r.number),
+    (r) =>
+      r.issue === n &&
+      (!t.pull || t.pull.number === r.number) &&
+      (r.branch === t.branch ||
+        (!t.pull && r.state === "merged" && snapshot.closingPulls?.get(n) === r.number)),
   );
   // The base is fetched after PRs so downstream work starts at the merged
   // revision. That same ordering can show a still-open PR beside its own

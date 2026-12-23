@@ -9,6 +9,7 @@ import {
   tasks,
   button,
   api,
+  readSnapshot,
   toast,
   copy,
   empty,
@@ -101,12 +102,14 @@ let closedJobs;
 function renderStatus() {
   const p = app.project,
     d = app.data;
-  const job = d?.job;
   const stale = app.error;
   const running = jobs().filter((j) => !j.finished);
+  const job = running[0] ?? jobs()[0];
   const busy = running.length > 0;
+  const submitting = running.some((j) => j.submitting);
+  const syncing = running.some((j) => j.action === "sync" && !j.issue);
   const actions = byId("actions");
-  const run = `<button class="primary" data-do="run-menu" aria-haspopup="true">${icon(busy ? "running" : "play", 14)}${p?.manage ? "运行" : "运行命令"}${icon("down", 14)}</button>`;
+  const run = `<button class="primary" data-do="run-menu" aria-haspopup="true">${icon(busy ? "running" : "play", 14)}${submitting ? "提交中" : syncing ? "同步中" : p?.manage ? "运行" : "运行命令"}${icon("down", 14)}</button>`;
   const quick = p
     ? '<button class="plain palette-launch" data-do="palette" title="快速跳转" aria-keyshortcuts="Control+k Meta+k">' +
       icon("search", 15) +
@@ -354,7 +357,7 @@ async function load(force) {
       app.project = await api("project");
       renderProject();
     }
-    const data = await api("status");
+    const data = await readSnapshot("status");
     if (data.repo !== app.project.repo || data.demo || data.instance !== app.project.instance) {
       app.replaced = true;
       throw Error("本机服务已重新启动或切换仓库，请重新加载网页。");

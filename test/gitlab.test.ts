@@ -154,8 +154,11 @@ test("focused GitLab reads exclude the backlog, verify sparse closing references
   const tracked = newTask(p, { ...ticket(10), state: "open" });
   const prior = {
     ...known(),
-    unpublishedSince: new Map([[2, "2026-05-01T00:00:00Z"]]),
-    confirmed: new Map([[10, [3]]]),
+    unpublishedSince: new Map([
+      [2, "2026-05-01T00:00:00Z"],
+      [4, "2025-01-01T00:00:00Z"],
+    ]),
+    confirmed: new Map([[10, [3, 4]]]),
   };
   const calls = routes(t, (path) => {
     if (path === "/issues/10") return Response.json(issue(10, "Depends on: #2"));
@@ -170,6 +173,7 @@ test("focused GitLab reads exclude the backlog, verify sparse closing references
   });
   const snapshot = await Effect.runPromise(gitlabIssues(p, [tracked], prior, true));
   assert.deepEqual([...snapshot.merged!], [3]);
+  assert.deepEqual([...snapshot.closingPulls], [[4, 4]]);
   assert.ok(!calls.includes("/issues"));
   assert.ok(!calls.includes("/merge_requests/999"));
   assert.equal(snapshot.issueErrors?.size, 0);
@@ -622,6 +626,61 @@ test("GitLab merged results must actually combine this tip with the current targ
   assert.equal(await read(), "pending");
   parents = ["a".repeat(40), head];
   assert.equal(await read(), "pending");
+});
+
+test("GitLab can confirm an owner's merge without granting write access to their MR", async (t) => {
+  const { p } = gitlabLab(t);
+  const task = newTask(p, { ...ticket(10), state: "open" });
+  task.createdAt = "2026-01-01T00:00:00Z";
+  const manual = {
+    ...mr,
+    draft: false,
+    state: "merged",
+    merged_at: "2026-01-02T01:00:00Z",
+    description: "Manual fix",
+  };
+  let data: object = manual;
+  let matches = [manual];
+  const writes: string[] = [];
+  routes(t, (path, query, options) => {
+    if (options.method !== "GET") writes.push(path);
+    if (path === "/issues/10") return Response.json(issue(10));
+    if (path === "/issues/10/links") return Response.json([]);
+    if (path === "/merge_requests") {
+      assert.equal(query.get("source_branch"), task.branch);
+      return Response.json(matches);
+    }
+    assert.equal(path, "/merge_requests/23");
+    return Response.json(data);
+  });
+  const forge = gitlab(p);
+  const snapshot = () => Effect.runPromise(forge.snapshot([task], known(), true));
+  for (const change of [
+    { state: "opened", merged_at: null },
+    { state: "closed", merged_at: null },
+    { merged_at: task.createdAt },
+    { merged_at: "invalid" },
+    { target_branch: "next" },
+    { source_branch: "unrelated" },
+    { target_project_id: 101 },
+    { source_project_id: 101 },
+    { description: "<!-- ronde:issue-45 -->" },
+    { iid: 24 },
+  ]) {
+    data = { ...manual, ...change };
+    assert.deepEqual((await snapshot()).pulls, [], JSON.stringify(change));
+  }
+  data = manual;
+  matches = [manual, { ...manual, iid: 24 }];
+  assert.match((await snapshot()).pullErrors?.get(10) ?? "", /多个 MR/);
+  matches = [manual];
+  assert.equal((await snapshot()).pulls[0]?.state, "merged");
+  task.phase = "publish";
+  assert.equal((await snapshot()).pulls[0]?.state, "merged");
+  await assert.rejects(Effect.runPromise(forge.find(task)), /非 Ronde/);
+  data = { ...manual, state: "opened", merged_at: null };
+  assert.match((await snapshot()).pullErrors?.get(10) ?? "", /非 Ronde/);
+  assert.deepEqual(writes, []);
 });
 
 test("GitLab refuses to adopt fork branches, wrong IIDs, unmanaged or ambiguous MRs", async (t) => {

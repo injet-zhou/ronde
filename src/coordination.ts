@@ -311,8 +311,8 @@ export function budget(p: Project, t: Task, records: Coordination[], diagnosis =
   if (until !== undefined && (!Number.isFinite(until) || Date.now() >= until))
     return "持续执行时间已达上限";
   const tokens = records.reduce((n, r) => n + r.usage.tokens, t.tokens);
-  if (tokens >= (policy.maxTokens ?? 2_000_000)) return "模型用量已达上限";
-  if (policy.maxTokens && (t.unknownUsage || records.some((r) => r.usage.unknown)))
+  if (policy.maxTokens !== undefined && tokens >= policy.maxTokens) return "模型用量已达上限";
+  if (policy.maxTokens !== undefined && (t.unknownUsage || records.some((r) => r.usage.unknown)))
     return "用量缺报，无法确认剩余模型预算";
   if (diagnosis && records.filter(isDiagnosis).length >= (policy.maxDiagnoses ?? 12))
     return "诊断次数已达上限";

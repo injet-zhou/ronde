@@ -1,12 +1,97 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { installPackage, openWorkbench } from "./install.ts";
 import { green, review, verification, worker } from "../actors.ts";
 import { enableVerify, entrypoint, lab } from "../fixture.ts";
 import { offlineGitlab } from "./offline-gitlab.ts";
+
+for (const source of ["task branch", "closing reference", "reference on an open issue"]) {
+  test("sync confirms a manual MR after implementation failed · " + source, async (t) => {
+    const f = lab(t, [], { checks: green });
+    const { mrs, calls, tip } = await offlineGitlab(t, f);
+    const cli = async (action: string) => {
+      const result = await promisify(execFile)(process.execPath, [entrypoint, action, "--json"], {
+        cwd: f.repo,
+        env: f.env,
+        timeout: 30000,
+      });
+      return JSON.parse(result.stdout);
+    };
+    const [failed, blocked] = await cli("run");
+    assert.equal(failed.phase, "implement");
+    assert.equal(failed.status, "incomplete", failed.message);
+    assert.equal(blocked.status, "waiting");
+    assert.equal(mrs.size, 0);
+    const closes = source === "closing reference";
+    const branch = source === "task branch" ? failed.branch : "owner/fix";
+    writeFileSync(join(failed.worktree, "README.md"), "initial\nmanual fix\n");
+    f.git("-C", failed.worktree, "commit", "-qam", "manual fix");
+    f.git("-C", failed.worktree, "push", "-q", "origin", "HEAD:refs/heads/" + branch);
+    if (!closes) f.cli("retry", "1");
+    const iid = closes ? 41 : 43;
+    const merged_at = new Date().toISOString();
+    mrs.set(iid, {
+      iid,
+      state: "merged",
+      merged_at,
+      source_branch: branch,
+      target_branch: "main",
+      title: "Owner's change",
+      draft: false,
+      description: source === "task branch" ? "Manual fix" : "Closes #1",
+    });
+    f.git("--git-dir", f.remote, "update-ref", "refs/heads/main", tip(branch));
+    if (closes) {
+      const original = mrs.get(iid)!;
+      mrs.set(iid, { ...original, description: "Closes #1\n<!-- ronde:issue-99 -->" });
+      const [conflict, waiting] = await cli("sync");
+      assert.match(conflict.message, /标记属于其他任务/);
+      assert.equal(conflict.pull, undefined);
+      assert.equal(waiting.status, "waiting");
+      mrs.set(iid, original);
+    }
+    if (source === "task branch" && process.argv.includes("--browser")) {
+      const { url } = await openWorkbench(t, entrypoint, f.repo, f.env, "--manage");
+      const { chromium } = await import("playwright-core");
+      const browser = await chromium.launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+      page.setDefaultTimeout(8000);
+      await page.goto(url + "#task/1");
+      const badge = page.locator("#detail-top .badge");
+      await badge.getByText("待处理").waitFor();
+      await page.locator("[data-do=run-menu]").click();
+      await page.locator("#popover [data-job=sync]").click();
+      await page.getByRole("button", { name: "确认同步仓库" }).click();
+      await badge.getByText("已合并").waitFor();
+      await page.locator('.task-node[data-id="1"] .badge.done').waitFor();
+      const link = page.getByRole("link", { name: "打开 MR" });
+      await link.waitFor();
+      assert.ok((await link.getAttribute("href"))?.endsWith("/merge_requests/" + iid));
+    }
+    const [done, next] = await cli("sync");
+    assert.equal(done.status, "done", done.message);
+    assert.equal(done.issue.state, closes ? "closed" : "open");
+    assert.equal(done.pull.number, iid);
+    assert.equal(done.pull.branch, branch);
+    assert.equal(done.pull.head, tip("main"));
+    assert.equal(done.mergedAt, merged_at);
+    assert.ok(done.mergeWarning);
+    assert.equal(done.verification, undefined);
+    assert.equal(next.status, "queued", next.message);
+    const [again, released] = await cli("sync");
+    assert.equal(again.revision, done.revision);
+    assert.equal(released.status, "queued");
+    assert.ok(calls.every((call) => call.startsWith("GET ")));
+    const audit = JSON.parse(f.invoke("audit", "1", "--json").stdout);
+    assert.equal(audit.empty, 1);
+    assert.equal(audit.affected, 0);
+  });
+}
 
 test("an MR without verifySkill still waits for GitLab CI and reports exactly what was skipped", async (t) => {
   const f = lab(t, [], { checks: green });

@@ -22,7 +22,7 @@
     "Droid Sans Fallback", sans-serif;
   --mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", Consolas, Menlo, Monaco, monospace;
   --ease: cubic-bezier(0.22, 0.74, 0.25, 1);
-  --curve: cubic-bezier(0.2, 0.9, 0.25, 1.13);
+  --curve: cubic-bezier(0.16, 1, 0.3, 1);
   --shadow: 0 1px 1px #19223805, 0 2px 5px #19223804;
   --lift: 0 1px 2px #18263d06, 0 5px 16px #1b344508;
   --fly: 0 2px 6px #16181e0a, 0 14px 40px -7px #141c2f24, 0 1px 3px #1017270a;
@@ -56,6 +56,8 @@ body {
   color: var(--ink);
   background: var(--surface);
   font: 14px/1.55 var(--sans);
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--accent);
   -webkit-font-smoothing: antialiased;
   font-synthesis-weight: none;
   overflow: hidden;
@@ -530,6 +532,7 @@ footer button {
 .empty-state h2 {
   font-size: 17px;
   letter-spacing: -0.36px;
+  text-wrap: balance;
 }
 .empty-state p {
   font-size: 13px;
@@ -537,6 +540,7 @@ footer button {
   color: var(--muted);
   max-width: 360px;
   margin-bottom: var(--space-2);
+  text-wrap: pretty;
 }
 
 /* Primary navigation and operator controls */

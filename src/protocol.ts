@@ -76,7 +76,7 @@ export const sharpenSchema = (draft: Draft) =>
     currentPath: text,
     proposal: text,
     comparison: text,
-    page: text,
+    page: S.String,
     directions: S.Array(S.Struct({ label: text, rationale: text, svg: text })),
   });
 export type Reframed = typeof reframeSchema.Type;

@@ -71,25 +71,50 @@ export function mergeRequests(p: Project) {
     if (projectId === undefined) projectId = (yield* gitlabProject(p)).id;
     return projectId;
   });
-  const find = Effect.fn("gitlab.find")(function* (t: Task) {
+  const lookup = Effect.fn("gitlab.find")(function* (t: Task, observe = false, closing?: number) {
     const id = yield* identity;
     const expected = { issue: t.issue.number, branch: t.branch, number: t.pull?.number };
-    if (t.pull) {
-      const { data } = yield* request(p, path + "/" + t.pull.number, mrSchema);
-      return yield* attempt(() => asPull(p, id, data, expected));
+    const mergedOnly = observe && t.phase !== "publish";
+    let number = t.pull?.number ?? closing;
+    if (!number) {
+      const matches = yield* list(p, path, S.Struct({ iid: issueNumber }), {
+        scope: "all",
+        state: mergedOnly ? "merged" : "all",
+        source_branch: t.branch,
+        ...(mergedOnly ? { target_branch: p.base } : {}),
+      });
+      if (matches.length > 1) return yield* problem("同一任务分支有多个 MR，请人工核对");
+      if (!matches.length) return;
+      number = matches[0]!.iid;
     }
-    const matches = yield* list(p, path, S.Struct({ iid: issueNumber }), {
-      scope: "all",
-      state: "all",
-      source_branch: t.branch,
-    });
-    if (matches.length > 1) return yield* problem("同一任务分支有多个 MR，请人工核对");
-    if (!matches.length) return;
-    const number = matches[0]!.iid;
     const { data } = yield* request(p, path + "/" + number, mrSchema);
     if (data.iid !== number) return yield* problem("GitLab 返回了不同的 MR 编号");
+    // An owner can finish an interrupted task without our draft marker.
+    // This exception is read-only and can never authorize editing an open MR.
+    if (observe && data.state === "merged" && data.target_branch === p.base) {
+      if (!data.merged_at || !Number.isFinite(Date.parse(data.merged_at)))
+        return yield* problem("无法确认 GitLab MR 合并时间");
+      if (!(Date.parse(data.merged_at) > Date.parse(t.createdAt))) {
+        if (mergedOnly && !closing) return;
+        return yield* problem("无法确认 MR 在本次领取后合入，请人工核对");
+      }
+      for (const marker of (data.description ?? "").matchAll(/<!-- ronde:issue-(\d+) -->/g))
+        if (Number(marker[1]) !== expected.issue)
+          return yield* problem("合入的 MR 标记属于其他任务，请人工核对");
+      return yield* attempt(() =>
+        asPull(p, id, data, {
+          ...expected,
+          branch: closing ? data.source_branch : t.branch,
+          number,
+        }),
+      );
+    }
+    if (closing) return yield* problem("无法确认关闭 Issue 的 MR 已合入目标分支");
+    if (mergedOnly) return;
     return yield* attempt(() => asPull(p, id, data, expected));
   });
+  const find = (t: Task) => lookup(t);
+  const findUnpublished = (t: Task, closing?: number) => lookup(t, true, closing);
   const publish = Effect.fn("gitlab.publish")(function* (t: Task, body: string, existing?: Pull) {
     if (!existing && t.pull) return yield* problem("原 MR 缺失，已停止重建");
     const id = yield* identity;
@@ -162,5 +187,5 @@ export function mergeRequests(p: Project) {
       return yield* problem("GitLab 未确认 MR 草稿状态");
     return result;
   });
-  return { find, publish, draft };
+  return { find, findUnpublished, publish, draft };
 }

@@ -6,6 +6,7 @@ import {
   h,
   icon,
   tasks,
+  jobs,
   stamp,
   relative,
   format,
@@ -29,6 +30,7 @@ import { splitEvent } from "./inspector.js";
 
 let display = "active";
 let overviewRows;
+let overviewJobs;
 const batch = 40;
 const visible = { fleet: batch, trials: batch };
 function moreRows(section, total) {
@@ -130,8 +132,13 @@ function overview() {
   updateSwitch(".chart-block", app.range);
   refreshClocks();
   const rows = tasks();
-  if (rows === overviewRows) return;
+  const activeJobs = jobs()
+    .filter((j) => !j.finished)
+    .map((j) => [j.issue, j.action, j.submitting, j.stopping].join("."))
+    .join("/");
+  if (rows === overviewRows && activeJobs === overviewJobs) return;
   overviewRows = rows;
+  overviewJobs = activeJobs;
   const active = rows.filter((t) => t.state !== "done");
   const running = rows.filter((t) => t.running);
   const confirm = rows.filter((t) => t.status === "decision" && !t.running).length;

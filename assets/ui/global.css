@@ -70,10 +70,12 @@ body.global {
 .global h1 {
   font-size: 25px;
   letter-spacing: -0.7px;
+  text-wrap: balance;
 }
 .global h2 {
   font-size: 17px;
   letter-spacing: -0.2px;
+  text-wrap: balance;
 }
 .global h2 span {
   margin-left: var(--space-1);
@@ -113,6 +115,11 @@ body.global {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   padding: var(--space-6) 0;
+}
+#repositories > p {
+  padding: var(--space-4) var(--space-6);
+  color: var(--muted);
+  font-size: 13px;
 }
 #numbers div {
   display: grid;
@@ -257,6 +264,12 @@ body.global {
 }
 #failure {
   margin-bottom: var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid #f1d4d1;
+  border-radius: 10px;
+  background: #fff4f3;
+  font-size: 13px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .find label {
@@ -504,20 +517,81 @@ body.global {
   .global #mode {
     display: none;
   }
+  .global select {
+    padding-inline: var(--space-2);
+  }
+  .find {
+    gap: var(--space-2);
+  }
+  .find label .icon {
+    left: var(--space-2);
+  }
+  .global #query {
+    padding-left: 28px;
+    padding-right: var(--space-1);
+    font-size: 12px;
+  }
 }
 
 #global-coordinator {
+  position: relative;
+  z-index: 4;
   margin: 24px 0;
   line-height: 1.6;
 }
 #global-coordinator summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  margin-left: calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border-radius: 7px;
+  list-style: none;
   font-weight: 600;
   font-size: 16px;
   cursor: pointer;
+  transition:
+    background 0.16s,
+    color 0.16s;
+}
+#global-coordinator summary::-webkit-details-marker {
+  display: none;
+}
+#global-coordinator summary:hover {
+  background: var(--hover);
+}
+#global-coordinator summary .icon {
+  color: var(--muted);
+  transition: transform 0.21s var(--ease);
+}
+#global-coordinator[open] summary .icon {
+  transform: rotate(180deg);
 }
 #global-incidents {
-  margin-top: 12px;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 4;
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  max-height: min(50vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--fly);
   font-size: 14px;
+}
+#global-incidents > p {
+  padding: var(--space-3) 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#global-incidents > p b {
+  color: var(--ink);
 }
 #global-incidents a {
   display: grid;
@@ -527,6 +601,9 @@ body.global {
   border-bottom: 1px solid var(--line);
   padding: 14px 0;
   overflow-wrap: anywhere;
+}
+#global-incidents a:last-child {
+  border-bottom: none;
 }
 #global-incidents a:hover {
   color: var(--blue);

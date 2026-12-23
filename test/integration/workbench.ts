@@ -672,6 +672,141 @@ test(
   },
 );
 
+test("a submission survives an older poll and follows the queued job into a real worker slot", async (t) => {
+  const f = lab(t, [ticket(61), ticket(62)], { maxWorkers: 1, timeoutSeconds: 30 });
+  f.cli("sync");
+  f.setup(`
+    if(stage==="assess"){
+      while(!existsSync(trace+".release"+issue.number))await new Promise(r=>setTimeout(r,50));
+      reply({...assessment,draft:{...draft,questions:["Which page?"]}});
+    }
+  `);
+  const w = await workspace(t, f.repo);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  const errors = watchPage(page, w.origin);
+  const launch = Promise.withResolvers<void>();
+  const oldPoll = Promise.withResolvers<void>();
+  const oldRead = Promise.withResolvers<void>();
+  const newPoll = Promise.withResolvers<void>();
+  try {
+    const revision = (await w.get("tasks/62")).revision;
+    assert.equal((await w.post({ action: "run", id: 62, revision }, "jobs")).status, 202);
+    await page.goto(w.origin + "/#task/61");
+    await page.locator('.task-node[data-id="62"] .badge.running').waitFor();
+    await page.locator("[data-do=pause]").click();
+    let polls = 0;
+    await page.route("**/api/status", async (route) => {
+      if (++polls === 1) {
+        const response = await route.fetch();
+        oldRead.resolve();
+        await oldPoll.promise;
+        await route.fulfill({ response });
+      } else {
+        await newPoll.promise;
+        await route.continue();
+      }
+    });
+    await page.route("**/api/jobs", async (route) => {
+      await launch.promise;
+      await route.continue();
+    });
+    await page.locator("#refresh").click();
+    await oldRead.promise;
+    await page.getByRole("button", { name: "执行此任务" }).click();
+    await page.getByRole("button", { name: "确认执行此任务" }).click();
+    const card = page.locator('.task-node[data-id="61"] .badge');
+    const step = page.locator("#steps .current");
+    const detail = page.locator("#detail-top .badge");
+    await card.getByText("提交中").waitFor();
+    assert.match(await step.innerText(), /提交中/);
+    assert.equal(await detail.innerText(), "提交中");
+    assert.equal(await page.locator("[data-do=task-job]").count(), 0);
+    const next = page.waitForRequest("**/api/status");
+    launch.resolve();
+    await card.getByText("排队中").waitFor();
+    oldPoll.resolve();
+    await next;
+    assert.equal(await card.innerText(), "排队中");
+    assert.match(await step.innerText(), /排队中/);
+    assert.equal(await detail.innerText(), "排队中");
+    assert.match(await page.locator("#progress").innerText(), /执行槽位 1 \/ 1/);
+    newPoll.resolve();
+    await page.getByText("已提交，正在同步或等待执行槽位。").waitFor();
+    writeFileSync(f.trace + ".release62", "");
+    await card.getByText("运行中").waitFor();
+    assert.equal(await detail.innerText(), "运行中");
+    writeFileSync(f.trace + ".release61", "");
+    await page.getByText("Which page?").waitFor();
+    assert.equal(await card.innerText(), "等待确认");
+    assert.deepEqual(errors, []);
+  } finally {
+    launch.resolve();
+    oldPoll.resolve();
+    newPoll.resolve();
+    for (const n of [61, 62]) writeFileSync(f.trace + ".release" + n, "");
+  }
+});
+
+test("sync rolls back on rejection and a subsequent run only marks eligible tasks", async (t) => {
+  const f = lab(t, [ticket(11), ticket(12, { dependencies: [11] })]);
+  f.setup('if(stage==="assess")reply({...assessment,draft:{...draft,questions:["Which page?"]}});');
+  const w = await workspace(t, f.repo);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", reducedMotion: "reduce" });
+  page.setDefaultTimeout(7000);
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/jobs",
+    async (route) => {
+      await release.promise;
+      await route.fulfill({ status: 409, json: { error: "同步请求被拒绝" } });
+    },
+    { times: 1 },
+  );
+  await page.goto(w.origin);
+  const sync = page.locator("#empty [data-job=sync]");
+  await sync.click();
+  await page.locator("#modal [type=submit]").click();
+  try {
+    await page.locator("#modal").waitFor({ state: "hidden" });
+    assert.ok(await sync.isDisabled());
+    assert.match(await sync.innerText(), /同步中/);
+    assert.match(await page.locator("#progress").innerText(), /同步仓库.*提交中/);
+    await page.locator("[data-do=run-menu]").click();
+    assert.equal(await page.locator("#popover [data-job=sync]").count(), 0);
+    await page.keyboard.press("Escape");
+  } finally {
+    release.resolve();
+  }
+  await page.locator("#toast").getByText("同步请求被拒绝").waitFor();
+  assert.ok(await sync.isEnabled());
+  await sync.click();
+  await page.locator("#modal [type=submit]").click();
+  await page.locator('.task-node[data-id="11"]').waitFor();
+  await page.locator("#progress").getByText("同步仓库完成").waitFor();
+  const run = Promise.withResolvers<void>();
+  await page.route("**/api/jobs", async (route) => {
+    await run.promise;
+    await route.continue();
+  });
+  await page.locator("[data-do=run-menu]").click();
+  await page.locator("#popover [data-job=run]").click();
+  await page.locator("#modal [type=submit]").click();
+  const card = page.locator('.task-node[data-id="11"] .badge');
+  const blocked = page.locator('.task-node[data-id="12"] .badge');
+  try {
+    await card.getByText("提交中").waitFor();
+    assert.equal(await blocked.innerText(), "等待依赖");
+  } finally {
+    run.resolve();
+  }
+  await card.getByText("等待确认").waitFor();
+  assert.equal(await blocked.innerText(), "等待依赖");
+});
+
 test("task details launch only that Issue and the run menu still accepts another Issue", async (t) => {
   const f = lab(t, [ticket(61), ticket(64)], { maxWorkers: 2, timeoutSeconds: 30 });
   f.cli("sync");

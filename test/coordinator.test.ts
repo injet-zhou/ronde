@@ -186,6 +186,20 @@ test("targeted retest uses the trusted command and cannot replace the ordered fu
   assert.equal(JSON.parse(f.cli("audit", "7", "--json")).ok, true);
 });
 
+test("omitting coordinator.maxTokens does not impose a hidden token cap", (t) => {
+  const f = lab(t, [ticket(28)], { checks: green });
+  f.configure({ coordinator: pilot });
+  f.setup(`if(stage==="assess") reply(assessment, 2_000_001);` + worker + review);
+  f.cli("run", "--issue", "28");
+  const task = JSON.parse(f.cli("show", "28", "--json"));
+  assert.equal(task.status, "ready", task.message);
+  assert.equal(task.tokens, 2_000_001 + 17 + 17);
+  assert.deepEqual(
+    f.requests().map((r) => r.stage),
+    ["assess", "implement", "review"],
+  );
+});
+
 test("a session over the token limit cannot start another session through restart or task overrides", (t) => {
   const f = lab(t, [ticket(8)], { coordinator: { ...pilot, maxTokens: 16 }, checks: green });
   f.setup(worker + review);

@@ -117,7 +117,12 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
           return send([issue(2)]);
         }
         if (/^\/issues\/[12]$/.test(path)) return send(issue(Number(path.at(-1))));
-        if (path === "/issues/1/links" || path === "/issues/1/closed_by") return send([]);
+        if (path === "/issues/1/links") return send([]);
+        if (path === "/issues/1/closed_by")
+          return send(
+            [...mrs.values()].filter((mr) => mr.description.includes("Closes #1")).map(remote),
+          );
+        if (path === "/issues/2/closed_by") return send([]);
         if (path === "/issues/2/links") {
           if (network.dropLinks > 0) {
             network.dropLinks--;
@@ -164,7 +169,7 @@ export async function offlineGitlab(t: TestContext, f: ReturnType<typeof local>,
         }
         return send(remote(created), 201);
       }
-      if (/^\/merge_requests\/4[12]$/.test(path)) {
+      if (/^\/merge_requests\/\d+$/.test(path)) {
         const mr = mrs.get(Number(path.split("/").at(-1)))!;
         assert.ok(mr);
         if (method === "PUT") {

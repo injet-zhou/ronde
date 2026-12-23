@@ -70,9 +70,69 @@ export const jobNames = {
   watch: "持续调度",
   doctor: "环境自检",
 };
-export const jobs = () => app.data?.jobs ?? (app.data?.job ? [app.data.job] : []);
+// Keep local submissions out of the ETag-backed snapshot. One request may
+// own an Issue, a whole workspace, or a repository on the global dashboard.
+const submissions = new Map();
+const recordedJobs = () => app.data?.jobs ?? (app.data?.job ? [app.data.job] : []);
+export function jobs() {
+  const recorded = recordedJobs();
+  if (!submissions.size || app.data?.repositories) return recorded;
+  const local = [...submissions.values()];
+  return [
+    ...local,
+    ...recorded.filter((j) => {
+      const pending = submissions.get(j.issue);
+      return !pending || (j.finished && pending.id !== j.id);
+    }),
+  ];
+}
+export const repositoryJob = (r) => submissions.get(r.id) ?? r.job;
 export const jobActive = () => jobs().some((j) => !j.finished);
-export const activeJob = (issue) => jobs().find((j) => !j.finished && j.issue === issue);
+export const activeJob = (issue) =>
+  submissions.get(issue) ?? recordedJobs().find((j) => !j.finished && j.issue === issue);
+export async function submitJobs(body, draw, repositories) {
+  const stop = body.action === "stop";
+  const current = stop && !repositories ? jobs().find((j) => j.id === body.job) : undefined;
+  const issue = current?.issue ?? body.id;
+  const targets = repositories ?? [{ id: issue, job: current }];
+  if (targets.some((r) => submissions.get(r.id)?.submitting || (stop && !r.job)))
+    throw Error("操作状态已变化，请核对执行记录。");
+  for (const { id, job } of targets) {
+    const next = stop
+      ? { ...job, stopping: true }
+      : { action: body.action, issue, started: new Date().toISOString() };
+    submissions.set(id, { ...next, submitting: true });
+  }
+  try {
+    draw();
+    const result = await api("jobs", body);
+    const accepted = repositories ? result : [{ id: issue, job: result }];
+    for (const { id, job } of accepted) {
+      // A fast job can already have finished in a concurrent status read.
+      const seen = repositories
+        ? app.data.repositories.find((r) => r.id === id)?.job
+        : recordedJobs().find((j) => j.id === job.id);
+      if (seen?.id === job.id && seen.finished) submissions.delete(id);
+      else submissions.set(id, job);
+    }
+    return result;
+  } catch (error) {
+    for (const { id } of targets) submissions.delete(id);
+    throw error;
+  } finally {
+    draw();
+  }
+}
+export async function readSnapshot(path) {
+  // A poll already in flight when a POST succeeds may still describe the
+  // previous job. Only retire acknowledgements that predate this read.
+  const accepted = [...submissions].filter(([, j]) => !j.submitting);
+  const data = await api(path);
+  for (const [id, job] of accepted) {
+    if (submissions.get(id) === job) submissions.delete(id);
+  }
+  return data;
+}
 export const jobName = (j) =>
   j.issue
     ? "#" + j.issue + " · " + { sync: "领取 Issue", run: "执行任务", plan: "仅做规划" }[j.action]
@@ -81,8 +141,29 @@ export const activeStep = (t) =>
   app.project.manage && t?.running && !t.recovery
     ? app.data.job?.steps?.find((s) => s.id === t.id && s.revision === t.revision)
     : undefined;
-export const jobLabel = (job) =>
-  job.stopping ? (job.finished ? "已停止" : "正在收尾") : jobName(job);
+export function jobLabel(job) {
+  if (job.stopping) return job.finished ? "已停止" : "正在收尾";
+  if (job.submitting) return jobName(job) + " · 提交中";
+  if (job.action === "sync" && !job.issue && !job.finished) return "正在同步仓库";
+  return jobName(job);
+}
+export function taskJobLabel(t) {
+  if (t.running || t.status !== "queued" || t.repository) return "";
+  const job = activeJob(t.id);
+  if (job) {
+    if (job.stopping) return "正在收尾";
+    if (job.submitting) return "提交中";
+    return job.action === "sync" ? "同步中" : "排队中";
+  }
+  // A one-shot batch has yet to select its workers. It doesn't reserve an
+  // individual task, and planning never dispatches implementation stages.
+  const batch = activeJob();
+  if (!batch || batch.stopping || t.recovery) return "";
+  if ((app.project.autonomous || t.intent) && t.intent !== "until-ready") return "";
+  if (batch.action === "run" || (batch.action === "plan" && t.stage === 0))
+    return batch.submitting ? "提交中" : "等待调度";
+  return "";
+}
 export const sig = (t) => (t ? [t.id, t.revision, t.status, t.running, t.recovery].join(".") : "");
 export const isCurrent = () =>
   app.detail &&
@@ -167,8 +248,11 @@ export const toneIcon = {
   error: "alert",
   waiting: "waiting",
 };
-export const stateBadge = (t) =>
-  `<span class="badge ${tone(t)}">${icon(toneIcon[tone(t)], 13)}${h(t.label)}</span>`;
+export function stateBadge(t) {
+  const label = taskJobLabel(t);
+  const color = label ? "waiting" : tone(t);
+  return `<span class="badge ${color}">${icon(toneIcon[color], 13)}${h(label || t.label)}</span>`;
+}
 export const dot = (color) => `<span class="dot ${color}" aria-hidden="true"></span>`;
 export const button = (action, label, name, cls = "square", data = "") =>
   `<button type="button" class="${cls}" data-do="${action}" title="${h(label)}" aria-label="${h(label)}" ${data}>${icon(name)}</button>`;

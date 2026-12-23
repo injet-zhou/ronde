@@ -2,6 +2,8 @@ import {
   $,
   $$,
   app,
+  activeJob,
+  taskJobLabel,
   byId,
   selected,
   tasks,
@@ -172,6 +174,8 @@ export function phaseState(t, i) {
 export function phaseLabel(t, i) {
   if (i === 4 && t.verificationSkipped) return "已跳过";
   if (i === t.stage && t.status !== "done") {
+    const progress = taskJobLabel(t);
+    if (progress) return t.phase + " · " + progress;
     if (t.running || t.status === "decision") return t.phase + " · " + t.label;
     if (t.status === "queued" && !t.recovery) return t.phase + " · 待执行";
     return t.label;
@@ -232,10 +236,12 @@ function reconcile(rows) {
     const current = app.selected === t.id;
     if (el.getAttribute("aria-pressed") !== String(current))
       el.setAttribute("aria-pressed", current);
-    if (el._task !== t) {
+    const progress = taskJobLabel(t);
+    if (el._task !== t || el._progress !== progress) {
       el.title = t.title + " · " + stamp(t.updated, "short");
       fill(el, node(t));
       el._task = t;
+      el._progress = progress;
     }
     if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] ?? null);
     i++;
@@ -288,7 +294,7 @@ function updateLane(rows, changed) {
   const height = app.compact ? 69 : 104;
   const gap = app.compact ? 9 : 12;
   if (windowed?.rows === rows && windowed.height === height) {
-    drawWindow(changed, changed);
+    drawWindow(true, changed);
     return;
   }
   const initial = changed || windowed?.height !== height || windowed?.rows.length !== rows.length;
@@ -569,6 +575,7 @@ export function renderQueue() {
   $(".diagram").hidden = !t;
   if (!t) {
     windowed = null;
+    const syncing = activeJob()?.action === "sync";
     fill(
       none,
       noTasks
@@ -576,7 +583,7 @@ export function renderQueue() {
             "inbox",
             "本地还没有任务",
             "从 " + app.project.repo + " 同步带有 “" + app.project.label + "” 标签的开放 Issue。",
-            `<button class="primary" data-do="job" data-job="sync">${icon("refresh")}同步仓库</button><button class="plain" data-do="project">查看仓库设置</button>`,
+            `<button class="primary" data-do="job" data-job="sync" ${syncing ? "disabled" : ""}>${syncing ? icon("running") + "同步中" : icon("refresh") + "同步仓库"}</button><button class="plain" data-do="project">查看仓库设置</button>`,
           )
         : empty(
             "search",

@@ -12,6 +12,9 @@ import {
   stateBadge,
   jobNames,
   jobLabel,
+  readSnapshot,
+  repositoryJob,
+  submitJobs,
   button,
   copy,
   command,
@@ -195,10 +198,13 @@ function controls() {
   const canStart =
     targets.length > 0 &&
     targets.every((r) => {
-      const job = r.job;
+      const job = repositoryJob(r);
       const running = job && !job.finished;
       return stop
-        ? running && !job.stopping && ["plan", "run", "watch"].includes(job.action)
+        ? running &&
+            !job.submitting &&
+            !job.stopping &&
+            ["plan", "run", "watch"].includes(job.action)
         : !r.error && !running;
     });
   el("schedule").disabled = !canStart || unavailable;
@@ -232,7 +238,9 @@ function mcpNotice(action) {
 }
 function schedule() {
   const action = el("action").value;
-  const targets = data.repositories.filter((r) => chosen.has(r.id));
+  const targets = data.repositories
+    .filter((r) => chosen.has(r.id))
+    .map((r) => ({ ...r, job: repositoryJob(r) }));
   const body =
     action === "stop"
       ? { action, jobs: targets.map((r) => ({ id: r.id, job: r.job.id })) }
@@ -252,13 +260,14 @@ function schedule() {
     confirm.disabled = true;
     try {
       if (data.key !== key || unavailable) throw Error("工作台状态已变更，请关闭后重新选择。");
-      await api("jobs", body);
-      chosen.clear();
-      if (confirm.isConnected) modal.close();
+      modal.close();
+      await submitJobs(body, render, targets);
+      for (const r of targets) chosen.delete(r.id);
+      controls();
       toast("已提交 " + targets.length + " 个仓库的操作");
       await refresh();
     } catch (e) {
-      if (confirm.isConnected) {
+      if (modal.open && confirm.isConnected) {
         el("conflict").textContent = e.message;
         el("conflict").hidden = false;
       } else toast(e.message, "error");
@@ -268,7 +277,7 @@ function schedule() {
 }
 function repository(r) {
   const c = r.counts;
-  const job = r.job;
+  const job = repositoryJob(r);
   const running = job && !job.finished;
   const warning = r.error || job?.error || job?.warning || r.warning;
   const completed = {
@@ -370,7 +379,6 @@ function render() {
       '当前仅操作临时仓库。打开 <a class="link" href="/repos/badges/#task/1">badges #1</a>' + help,
     );
   }
-  el("clock").textContent = "读取于 " + stamp(new Date(), "clock");
   el("capacity").innerHTML =
     (totals.tasks
       ? `<span id="usage" title="已记录的用量 · ${format(totals.missing)} 次会话缺少统计">${format(totals.tokens)}${totals.missing ? "+" : ""} tokens</span>`
@@ -475,9 +483,10 @@ async function refresh() {
   clearTimeout(timer);
   busy = true;
   try {
-    const next = await api("repositories");
+    const next = await readSnapshot("repositories");
     if (data && data.key !== next.key) chosen.clear();
     data = app.data = next;
+    el("clock").textContent = "读取于 " + stamp(new Date(), "clock");
     app.project = { instance: data.instance, key: data.key };
     el("failure").hidden = true;
     unavailable = false;
@@ -507,7 +516,12 @@ async function refresh() {
   }
 }
 el("register").onclick = connect;
-el("refresh").onclick = () => (app.replaced ? location.reload() : refresh());
+el("refresh").onclick = () => {
+  if (app.replaced) return location.reload();
+  const button = el("refresh");
+  button.classList.add("working");
+  refresh().finally(() => setTimeout(() => button.classList.remove("working"), 450));
+};
 el("repositories").onchange = (e) => {
   const box = e.target;
   for (const input of $$("[data-choice]")) {
@@ -533,6 +547,14 @@ document.addEventListener("click", (e) => {
   if (target?.dataset.do === "close") modal.close();
   if (target?.dataset.do === "connect") connect();
   if (target?.dataset.do === "copy") copy(target.dataset.copy);
+  const coordinator = el("global-coordinator");
+  if (coordinator.open && !coordinator.contains(e.target)) coordinator.open = false;
+});
+document.addEventListener("keydown", (e) => {
+  const coordinator = el("global-coordinator");
+  if (e.key !== "Escape" || !coordinator.open) return;
+  coordinator.open = false;
+  $("summary", coordinator)?.focus();
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearTimeout(timer);

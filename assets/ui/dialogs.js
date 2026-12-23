@@ -16,6 +16,7 @@ import {
   jobNames,
   jobName,
   jobs,
+  submitJobs,
   activeJob,
   pullLabel,
   stageNames,
@@ -115,7 +116,7 @@ function menuContent(which) {
       false,
       "首次领取时设置执行器、模型和 Worker MCP",
     ) +
-    (app.data?.job
+    (jobs().length
       ? menuItem(
           "job-details",
           "history",
@@ -124,7 +125,7 @@ function menuContent(which) {
           false,
           jobActive()
             ? jobs().filter((j) => !j.finished).length + " 项操作进行中"
-            : jobName(app.data.job) + " · " + stamp(app.data.job.started, "short"),
+            : jobName(jobs()[0]) + " · " + stamp(jobs()[0].started, "short"),
         )
       : "") +
     "<hr>" +
@@ -617,23 +618,29 @@ export async function dialogSubmit(form, submitter, hooks) {
       output.scrollIntoView({ block: "nearest" });
       return;
     }
-    locked = true;
+    const job = ctx.mode === "job" || body.action === "run";
+    // Plain confirmations can close immediately. Keep forms with user input
+    // available for correction if the server rejects the submission.
+    const closeEarly = job && !body.mcp && body.action !== "doctor";
+    if (closeEarly) hide();
+    else locked = true;
     submitter.disabled = true;
     if (ctx.draft) for (const field of $$("[name]", form)) field.readOnly = true;
     const label = submitter.textContent;
     submitter.innerHTML = icon("running", 15) + "正在提交";
     try {
-      const job = ctx.mode === "job" || body.action === "run";
-      const result = await api(job ? "jobs" : "actions", body);
+      const result = job ? await submitJobs(body, hooks.draw) : await api("actions", body);
       if (ctx.draft) drafts.delete(ctx.draft);
-      locked = false;
-      if (job && body.action === "doctor") {
-        show("环境自检", loader("正在核对环境和目标分支…"), {
-          mode: "diagnosing",
-          job: result.id,
-          started: result.started,
-        });
-      } else hide();
+      if (!closeEarly) {
+        locked = false;
+        if (job && body.action === "doctor") {
+          show("环境自检", loader("正在核对环境和目标分支…"), {
+            mode: "diagnosing",
+            job: result.id,
+            started: result.started,
+          });
+        } else hide();
+      }
       toast(
         job
           ? body.action === "stop"
@@ -642,16 +649,16 @@ export async function dialogSubmit(form, submitter, hooks) {
           : (ctx.success ?? "已保存"),
       );
       if (job) app.paused = false;
-      await hooks.refresh(true);
+      hooks.refresh(true);
     } finally {
-      locked = false;
+      if (!closeEarly) locked = false;
       submitter.disabled = false;
       if (ctx.draft) for (const field of $$("[name]", form)) field.readOnly = false;
       submitter.textContent = label;
     }
   } catch (e) {
     const box = $(".form-error", form);
-    if (box) {
+    if (box && modal.open && context === ctx) {
       box.textContent = e.message;
       box.hidden = false;
       box.scrollIntoView({ block: "nearest" });
@@ -660,7 +667,7 @@ export async function dialogSubmit(form, submitter, hooks) {
   }
 }
 export function updateDialog() {
-  if (!modal.open || !context) return;
+  if (locked || !modal.open || !context) return;
   if (context.mode === "job-status") renderJobStatus();
   if (context.mode === "diagnosing") {
     const j = jobs().find((j) => j.id === context.job);
@@ -1398,15 +1405,17 @@ function jobEntry(j) {
         : "本轮已完成"
       : j.stopping
         ? "正在等待当前操作保存"
-        : j.issue && !task?.running
-          ? "同步或排队中"
-          : "执行中";
+        : j.submitting
+          ? "提交中"
+          : j.issue && !task?.running
+            ? "同步或排队中"
+            : "执行中";
   return `<section class="job-entry"><div class="spread"><b>${h(jobName(j))}</b><span class="badge ${j.error ? "error" : j.finished ? "done" : "running"}">${icon(j.error ? "alert" : j.finished ? "done" : "running", 14)}${status}</span></div>
     <div class="spread"><small class="muted">${stamp(j.started, "second")} 开始 · ${j.finished ? duration(j.started, j.finished) : elapsed(j.started)}</small>
     <div class="row">
     ${task ? `<button class="link" data-do="inspect-job-task" data-id="${j.issue}">查看任务</button>` : ""}
     ${j.action === "doctor" && j.finished === app.data.diagnosedAt && !j.error ? secondary("diagnostics", "查看结果") : ""}
-    ${!j.finished && j.action !== "sync" && j.action !== "doctor" && !j.stopping ? secondary("stop", "停止派发", "stop", `data-id="${h(j.id)}" aria-label="停止派发 ${h(jobName(j))}"`) : ""}
+    ${!j.submitting && !j.finished && j.action !== "sync" && j.action !== "doctor" && !j.stopping ? secondary("stop", "停止派发", "stop", `data-id="${h(j.id)}" aria-label="停止派发 ${h(jobName(j))}"`) : ""}
     </div></div>
     ${j.warning ? note("最近一次调度异常 · " + j.warning, "attention") : ""}
     ${j.error ? note(j.error, "error") : ""}

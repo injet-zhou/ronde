@@ -46,6 +46,7 @@ export interface Snapshot {
   issues: ReadonlyMap<number, Issue>;
   pulls: ReadonlyArray<Pull>;
   merged?: ReadonlySet<number>;
+  closingPulls?: ReadonlyMap<number, number>;
   issueErrors?: ReadonlyMap<number, string>;
   pullErrors?: ReadonlyMap<number, string>;
 }

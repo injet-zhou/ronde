@@ -37,6 +37,11 @@ export const gitlabIssues = Effect.fn("gitlab.issues")(function* (
   const queue = issueQueue(p, tracked, prior);
   const project = yield* gitlabProject(p);
   const instance = gitlabInstance(p.gitlabUrl);
+  const closingPulls = new Map<number, number>();
+  // A manual fix may use another branch and leave the Issue open. Only
+  // look for these extra references on work already started in this poll's
+  // scope, not every labelled Issue or dependency in the backlog.
+  const started = new Set(tracked.filter((t) => t.head && !t.pull).map((t) => t.issue.number));
   const record = (row: typeof issue.Type) =>
     Effect.gen(function* () {
       if (row.project_id !== project.id) return yield* problem("GitLab 返回了其他项目的 Issue");
@@ -58,23 +63,37 @@ export const gitlabIssues = Effect.fn("gitlab.issues")(function* (
           if (ref.project_id === project.id) deps.push(ref.iid);
           else blockers.push("不支持跨仓库依赖 GitLab 项目 " + ref.project_id + "#" + ref.iid);
         }
-        if (eligible(p, item) || prior.trackedPulls.has(row.iid)) return [];
+        if (prior.trackedPulls.has(row.iid) || (eligible(p, item) && !started.has(row.iid)))
+          return [];
         const closingMrs = yield* list(p, path + "/closed_by", closing);
         const matches = (mr: typeof closing.Type) =>
           mr.target_project_id === project.id &&
           mr.target_branch === p.base &&
           mr.state === "merged";
+        const since = prior.unpublishedSince.get(row.iid);
         const times: string[] = [];
+        const recent: number[] = [];
         for (const mr of closingMrs.filter(matches)) {
           // Some GitLab versions return only a basic MR in /closed_by.
-          if (mr.merged_at) times.push(mr.merged_at);
-          else if (mr.iid) {
+          let time = mr.merged_at;
+          if (!time && mr.iid) {
             const { data } = yield* request(p, "/merge_requests/" + mr.iid, closing);
             if (data.iid !== mr.iid || !matches(data) || !data.merged_at)
               return yield* problem("无法确认前置 MR 的合并记录 !" + mr.iid);
-            times.push(data.merged_at);
+            time = data.merged_at;
+          }
+          if (!time) continue;
+          // For our own tasks the closing reference is only a candidate.
+          // Only a verified MR can release their dependents, even when a
+          // focused read of another task skips the MR lookup.
+          if (!since) times.push(time);
+          else if (Date.parse(time) > Date.parse(since)) {
+            if (!mr.iid) return yield* problem("无法确认关闭 Issue 的 MR 编号");
+            recent.push(mr.iid);
           }
         }
+        if (recent.length > 1) return yield* problem("多个 MR 关闭了同一任务，请人工核对");
+        if (recent.length) closingPulls.set(row.iid, recent[0]!);
         return times;
       });
       const { times, error } = yield* refs.pipe(
@@ -96,11 +115,12 @@ export const gitlabIssues = Effect.fn("gitlab.issues")(function* (
     });
     yield* Effect.forEach(selected, record, { concurrency: 4, discard: true });
   }
-  return yield* queue.finish((n) =>
+  const state = yield* queue.finish((n) =>
     Effect.gen(function* () {
       const { data } = yield* request(p, "/issues/" + n, issue);
       if (data.iid !== n) return yield* problem("GitLab 返回了不同的 Issue 编号");
       yield* record(data);
     }),
   );
+  return { ...state, closingPulls };
 });
