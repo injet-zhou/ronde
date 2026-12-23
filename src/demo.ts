@@ -21,12 +21,16 @@ export const demo = Effect.fn("demo")(function* (workspace: boolean | "badges" =
   const name = badges ? "badges" : "inbox";
   const root = join(base, name);
   const remote = join(base, "origin.git");
+  const check = [process.execPath, "--test", "badge.test.mjs"];
   yield* attempt(() => {
     for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) delete process.env[k];
     process.env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
     process.env.GIT_CONFIG_NOSYSTEM = "1";
     cpSync(join(examples, "merge-demo.mjs"), join(base, "merge.mjs"));
     cpSync(join(examples, "inbox"), root, { recursive: true });
+    const skill = join(root, "skills", "verify-inbox");
+    mkdirSync(skill, { recursive: true });
+    writeJson(join(skill, "SKILL.md"), { check, render: [process.execPath, "inbox.mjs"] });
     if (badges)
       writeFileSync(
         join(root, "README.md"),
@@ -69,7 +73,7 @@ export const demo = Effect.fn("demo")(function* (workspace: boolean | "badges" =
             ],
           }
         : undefined,
-      checks: [{ name: "角标边界测试", command: [process.execPath, "--test", "badge.test.mjs"] }],
+      checks: [{ name: "角标边界测试", command: check }],
       verifySkill: config.verifySkill,
       featureMap: null,
       verificationPaths: ["badge.test.mjs"],

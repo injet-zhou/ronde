@@ -40,10 +40,7 @@ test("new intake policy between planning and implementation stops the rest of a 
   f.update([ticket(23, { labels: ["ready-next"] })]);
   const [ready] = JSON.parse(f.cli("run", "--json"));
   assert.equal(ready.status, "ready", ready.message);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"]);
 });
 
 test("changing required checks during verification keeps the PR in draft and the next run uses the new checks", (t) => {
@@ -68,10 +65,7 @@ test("changing required checks during verification keeps the PR in draft and the
   assert.equal(ready.status, "ready", ready.message);
   assert.equal(ready.pull.number, held.pull.number);
   assert.equal(ready.checks.items[0].name, "new suite");
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"], ["review", "verify"]);
 });
 
 test("watch tolerates JSON formatting, drains in-flight work on policy change and exits without running the edited command", async (t) => {
@@ -363,7 +357,10 @@ test("local replacement objects cannot substitute different code or verification
   assert.equal(task.status, "ready", task.message);
   assert.equal(task.base, base);
   assert.equal(f.git("--git-dir", f.remote, "show", task.head + ":README.md"), "initial\nitem 51");
-  assert.match(f.requests().at(-1)!.skill.content, /retained content/);
+  assert.match(
+    f.requests().findLast((r) => r.stage === "verify")!.skill.content,
+    /retained content/,
+  );
   assert.equal(f.git("show", base + ":README.md"), "personal draft");
   assert.equal(f.git("rev-parse", "refs/replace/" + base), substitute);
 });

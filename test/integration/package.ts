@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Task } from "../../src/model.ts";
 import { installPackage, openWorkbench } from "./install.ts";
 
@@ -33,19 +33,42 @@ test("packaged CLI installs with an empty cache and completes the demo outside t
   ]) {
     assert.ok(existsSync(join(installed, path)), path);
   }
-  for (const name of [
-    "reframe",
-    "sharpen",
-    "interrogate",
-    "in-your-own-words",
-    "maintain-verification-skill",
-  ]) {
-    for (const file of ["SKILL.md", "LICENSE"]) {
-      const path = join("skills", name, file);
-      assert.deepEqual(readFileSync(join(installed, path)), readFileSync(path));
+  assert.deepEqual(readdirSync(join(installed, "skills")), ["LICENSE"]);
+  assert.deepEqual(readFileSync(join(installed, "skills/LICENSE")), readFileSync("skills/LICENSE"));
+  const manuals = readdirSync(join(installed, "docs"), { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => join("docs", name));
+  for (const page of ["README.md", ...manuals]) {
+    const base = pathToFileURL(join(installed, page));
+    for (const [, href] of readFileSync(base, "utf8").matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
+      const target = new URL(href!, base);
+      if (target.protocol === "file:") assert.ok(existsSync(target), page + " → " + href);
     }
   }
   const demo = JSON.parse(run(bin, "demo", "--json"));
+  const names = new Set<string>();
+  for (const task of demo.tasks as Task[]) {
+    for (const run of task.agentRuns ?? []) {
+      const { skill, outputSchema } = JSON.parse(readFileSync(join(run.dir, "input"), "utf8"));
+      if (!skill?.path.startsWith("bundled/")) continue;
+      assert.ok(outputSchema.required.length);
+      for (const item of [skill, ...(skill.references ?? [])]) {
+        assert.equal(item.path, "bundled/" + item.name);
+        assert.ok(item.content.trim());
+        names.add(item.name);
+      }
+    }
+  }
+  assert.deepEqual(
+    names,
+    new Set([
+      "reframe",
+      "sharpen",
+      "interrogate",
+      "in-your-own-words",
+      "maintain-verification-skill",
+    ]),
+  );
   assert.equal(fileURLToPath(demo.report.url), demo.report.path);
   assert.ok(demo.report.path.includes("团队's 项目 #3 & 20%"));
   const [a, b, c] = demo.tasks as Task[];

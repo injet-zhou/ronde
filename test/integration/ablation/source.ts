@@ -1,4 +1,3 @@
-// Same byte-wise digest as the find / sha256sum command in docs/validation.md.
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";

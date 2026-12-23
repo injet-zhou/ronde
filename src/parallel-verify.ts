@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { Effect, Schema as S } from "effect";
 import { buildAgentInstructions, sessionAgent, strictSchema } from "./agent.ts";
 import { checkGap, type Project } from "./config.ts";
@@ -37,7 +37,7 @@ import {
   reviewInstructions,
   verifyInstructions,
 } from "./review.ts";
-import { skill } from "./skills.ts";
+import { skill, verificationSkill } from "./skills.ts";
 import { Store } from "./store.ts";
 import { fresh } from "./sync.ts";
 import { recordUsage } from "./usage.ts";
@@ -349,10 +349,7 @@ export const parallelVerify = Effect.fn("parallelVerify")(function* (
 
   const fastTrack = !!p.riskPolicy?.lowFastTrack && t.riskTier === "low";
   if (!p.verifySkill || fastTrack) return yield* review(p, t);
-  const verifyName = basename(dirname(p.verifySkill));
-  if (!verifyName.startsWith("verify-") || basename(p.verifySkill) !== "SKILL.md")
-    return yield* review(p, t);
-  const verifySkillInfo = yield* skill(t, verifyName, p.verifySkill).pipe(
+  const verifySkillInfo = yield* verificationSkill(t, p.verifySkill).pipe(
     Effect.catch(() => Effect.succeed(undefined)),
   );
   if (!verifySkillInfo) return yield* review(p, t);

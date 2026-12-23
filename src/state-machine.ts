@@ -41,7 +41,7 @@ export type AttemptRecord = {
   at: string;
   base: string;
   head: string;
-  stage: string;
+  stage: "check" | "review" | "verify" | "ci";
   signature?: string;
   summary: string;
   diffStat: string;

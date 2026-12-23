@@ -761,6 +761,7 @@ class Ledger {
     reserved?: ReadonlySet<number>,
   ) {
     const claimed = this.transaction(() => {
+      // BEGIN IMMEDIATE keeps this decision stable throughout the claim.
       if (expectedRevision === undefined && this.coordination.suspended()) return;
       const active = this.active();
       if (expectedRevision !== undefined) {
@@ -807,7 +808,9 @@ class Ledger {
         }
       }
       const scopeByIssue = new Map<number, string[]>();
-      if (allIds.length) {
+      const checkConflicts =
+        activeWorkers.length > 0 && expectedRevision === undefined && !planOnly;
+      if (checkConflicts) {
         const idsJson = JSON.stringify(allIds);
         for (const r of this.statement(
           `SELECT s.number, json_extract(s.spec_json,'$.scope') AS scope
@@ -826,7 +829,6 @@ class Ledger {
 
       const eligibleCandidates: { number: number; scope?: readonly string[] }[] = [];
       for (const n of queue) {
-        if (expectedRevision === undefined && this.coordination.suspended()) return;
         if (active.has(n) || reserved?.has(n)) continue;
         const row = hotRows.get(n);
         if (
@@ -858,9 +860,9 @@ class Ledger {
         }
         eligibleCandidates.push({ number: n, scope: scopeByIssue.get(n) });
       }
-      const conflicts = this.coordination.conflictingPairs();
+      const conflicts = checkConflicts ? this.coordination.conflictingPairs() : [];
       const { pick, deferred } =
-        expectedRevision !== undefined || planOnly || (!runningScopes.length && !conflicts.length)
+        !runningScopes.length && !conflicts.length
           ? { pick: eligibleCandidates[0]?.number, deferred: new Map<number, string[]>() }
           : selectNonConflicting(eligibleCandidates, runningScopes, {
               activeIds: activeWorkers,

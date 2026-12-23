@@ -27,10 +27,7 @@ test("losing a review receipt revokes readiness, then retry regenerates only dow
   const [again] = JSON.parse(f.cli("run", "--json"));
   assert.equal(again.status, "ready", again.message);
   assert.equal(again.checks.items[0].dir, ready.checks.items[0].dir);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"], ["review", "verify"]);
 });
 
 test("a changed log cannot be reused after a second gate, even when the file size is unchanged", (t) => {
@@ -113,7 +110,7 @@ test("each real Issue checklist item and a later revision require separate evide
   assert.equal(missing.status, "incomplete", missing.message);
   assert.match(missing.message, /I2/);
   assert.equal(missing.repairs, 0);
-  const required = f.requests().at(-1)!.requirements;
+  const required = f.requests().findLast((r) => r.stage === "verify")!.requirements;
   assert.deepEqual(
     required.filter((r: { id: string }) => r.id.startsWith("I")).map((r: { id: string }) => r.id),
     ["I0", "I1", "I2"],
@@ -322,7 +319,7 @@ test("missing evidence for one numbered requirement in a plain acceptance field 
   ]);
   const [ready] = JSON.parse(f.cli("run", "--json"));
   assert.equal(ready.status, "ready", ready.message);
-  const items = f.requests().at(-1)!.requirements;
+  const items = f.requests().findLast((r) => r.stage === "verify")!.requirements;
   assert.deepEqual(
     items.map((r: { id: string }) => r.id),
     ["I0", "I1", "I2", "R0", "R1", "A1", "P1"],

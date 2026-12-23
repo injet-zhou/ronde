@@ -15,13 +15,13 @@
     "src",
     "docs",
     "examples",
-    "skills",
-    "agent_orchestrator.md"
+    "skills/LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node --input-type=module -e \"import { chmodSync } from 'node:fs'; chmodSync('dist/cli.js', 0o755)\"",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=4 test/*.test.ts",
+    "test:excerpt": "node --test --test-isolation=none --test-name-pattern=structuredExcerpt test/phase6.test.ts",
+    "test": "node --test --test-concurrency=6 test/*.test.ts",
     "release": "npm run build && node scripts/package.ts && node test/integration/package.ts",
     "test:operator": "node test/integration/operator.ts",
     "test:coordinator-ui": "node test/integration/coordinator-ui.ts",

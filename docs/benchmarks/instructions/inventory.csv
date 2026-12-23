@@ -1,0 +1,300 @@
+file,bytes,lines,class,claim_or_group,evidence_or_disposition
+AGENTS.md,4838,1-8,judgment,Priority of local guidance and simplicity,retire preamble
+AGENTS.md,4838,9-11,judgment,Correctness then interruptions and latency,minimal root
+AGENTS.md,4838,9,check,Reproducible passing results,test/evidence.test.ts
+AGENTS.md,4838,10-11,check,Approvals and model calls,test/fitness.test.ts
+AGENTS.md,4838,13-15,check,Automatic flow stops at ready on an open PR,test/fitness.test.ts + test/github.test.ts + test/gitlab.test.ts
+AGENTS.md,4838,16,check,Revision-bound artifact evidence,test/audit.test.ts + test/fitness.test.ts
+AGENTS.md,4838,17,check,No unisolated driver shell or outside writes,test/sandbox.test.ts + test/harness.test.ts + test/fitness.test.ts
+AGENTS.md,4838,18,check,Old assertions and compiler settings,src/invariants.ts + test/fitness.test.ts
+AGENTS.md,4838,18,check,Propagate lock errors,test/daemon.test.ts
+AGENTS.md,4838,20-22,judgment,Prefer decisive inexpensive evidence,retire detailed priority list
+AGENTS.md,4838,22-23,check,Behavioral overlays and incremental parallel verification,test/phase5.test.ts + test/phase6.test.ts
+AGENTS.md,4838,24-25,judgment,Replace obsolete paths and justify large growth,design tradeoff
+AGENTS.md,4838,27-29,check,Avoid redundant model dispatch,test/coordinator.test.ts + test/fitness.test.ts
+AGENTS.md,4838,30,judgment,Prioritize actual trust boundaries,test/sandbox.test.ts
+AGENTS.md,4838,31,check,Test refactors versus broken assertions,test/fitness.test.ts + test/phase6.test.ts
+AGENTS.md,4838,32,check,Check excerpts and history,test/phase6.test.ts
+AGENTS.md,4838,32,check,Review and verification repair history,test/workflow.test.ts + test/verdicts.test.ts
+AGENTS.md,4838,32,check,CI repair history,test/github.test.ts
+AGENTS.md,4838,33,check,No per-step remote refresh,test/fitness.test.ts
+AGENTS.md,4838,34,check,Bound claim queries and hydration,test/state-machine.test.ts
+AGENTS.md,4838,34,code,Bounded digest cache,src/store.ts + src/files.ts
+AGENTS.md,4838,35,check,Retired guardian and stand-alone diagnosis,test/fitness.test.ts
+AGENTS.md,4838,37-44,judgment,Plan and self-assessment format,retire ritual
+AGENTS.md,4838,46-52,check,Typecheck build and behavior scorecard,package.json + test/fitness.test.ts
+AGENTS.md,4838,53,judgment,Complexity and reporting,git diff --numstat
+CLAUDE.md,169,1-3,code,Duplicate root import,remove pointer
+.agents/skills/correct/SKILL.md,2478,1-15,judgment,Recurring mistakes and source selection,retire workflow
+.agents/skills/correct/SKILL.md,2478,17-20,judgment,Prefer architecture and types,retire workflow
+.agents/skills/correct/SKILL.md,2478,21,check,Red-green behavior proof,src/invariants.ts + test/phase6.test.ts
+.agents/skills/correct/SKILL.md,2478,22-26,judgment,Documentation and exception policy,retire workflow
+.agents/skills/correct/SKILL.md,2478,26,check,Reproducible verification,npm run check
+.agents/skills/correct/SKILL.md,2478,28-32,judgment,Rule table and reply format,retire workflow
+.agents/skills/reflect/SKILL.md,1396,1-13,judgment,Durability and relevance of transcript corrections,retire workflow
+.agents/skills/reflect/SKILL.md,1396,15-17,judgment,Approval and destination choices for personal skills,outside Ronde dispatch
+.agents/skills/sharpen/SKILL.md,1311,1-12,judgment,Choose scope and relevant techniques,retire general prompt
+.agents/skills/sharpen/SKILL.md,1311,14-16,check,Local decision and evidence fields,src/protocol.ts + test/planning.test.ts
+.agents/skills/sharpen/SKILL.md,1311,18,check,Stable question IDs and prior answers,src/questions.ts + test/planning.test.ts
+.agents/skills/sharpen/SKILL.md,1311,18,judgment,Materiality of conflicts,product choice
+.agents/skills/interrogate/SKILL.md,2938,1-13,judgment,Review scope and intent,src/review.ts
+.agents/skills/interrogate/SKILL.md,2938,15-17,judgment,Arena fan-out and worktrees,incompatible with isolated stage
+.agents/skills/interrogate/SKILL.md,2938,19,check,Reproducible finding fields and evidence gaps,src/protocol.ts + test/verdicts.test.ts
+.agents/skills/interrogate/SKILL.md,2938,21-25,judgment,Real-component relevance and deduplication,reviewer discretion
+.agents/skills/interrogate/SKILL.md,2938,27,check,Preserve reproduced defects despite gaps,test/continuation.test.ts
+.agents/skills/interrogate/SKILL.md,2938,29-35,judgment,Arena roles and output format,retire arena workflow
+.agents/skills/maintain-verification-skill/SKILL.md,5604,1-9,judgment,Granularity of feature coverage,retire general prompt
+.agents/skills/maintain-verification-skill/SKILL.md,5604,11-17,check,No-op changes or blockers,src/protocol.ts + test/maintenance.test.ts
+.agents/skills/maintain-verification-skill/SKILL.md,5604,19-21,check,Protected paths only,src/maintenance.ts + test/maintenance.test.ts
+.agents/skills/maintain-verification-skill/SKILL.md,5604,23-27,judgment,Prioritize evidence before deadline,maintenance stage
+.agents/skills/maintain-verification-skill/SKILL.md,5604,23-27,check,Enforce time budget,test/coordinator.test.ts
+.agents/skills/maintain-verification-skill/SKILL.md,5604,29-31,check,Identify committed skill and handle ambiguity,test/cli.test.ts
+.agents/skills/maintain-verification-skill/SKILL.md,5604,33-37,judgment,Index review and source fan-out,retire general workflow
+.agents/skills/maintain-verification-skill/SKILL.md,5604,39,check,Health checks and evidence isolation,test/cli.test.ts + test/recovery.test.ts
+.agents/skills/maintain-verification-skill/SKILL.md,5604,39-41,judgment,Live recipes and drift versus product defects,stage judgment
+.agents/skills/maintain-verification-skill/SKILL.md,5604,43-45,judgment,Publication and scratch notes,retire general workflow
+skills/sharpen/SKILL.md,816,1-12,judgment,Choose scope and relevant techniques,retire general prompt
+skills/sharpen/SKILL.md,816,14-16,check,Local decision and evidence fields,src/protocol.ts + test/planning.test.ts
+skills/interrogate/SKILL.md,2314,1-13,judgment,Review scope and intent,src/review.ts
+skills/interrogate/SKILL.md,2314,15-17,judgment,Arena fan-out and worktrees,incompatible with isolated stage
+skills/interrogate/SKILL.md,2314,19,check,Reproducible finding fields and evidence gaps,src/protocol.ts + test/verdicts.test.ts
+skills/interrogate/SKILL.md,2314,21-23,judgment,Real-component relevance and deduplication,reviewer discretion
+skills/interrogate/SKILL.md,2314,23,check,Preserve reproduced defects despite gaps,test/continuation.test.ts
+skills/interrogate/SKILL.md,2314,25-31,judgment,Arena roles and output format,retire arena workflow
+skills/maintain-verification-skill/SKILL.md,4922,1-9,judgment,Granularity of feature coverage,retire general prompt
+skills/maintain-verification-skill/SKILL.md,4922,11-17,check,No-op changes or blockers,src/protocol.ts + test/maintenance.test.ts
+skills/maintain-verification-skill/SKILL.md,4922,19-21,check,Protected paths only,src/maintenance.ts + test/maintenance.test.ts
+skills/maintain-verification-skill/SKILL.md,4922,23-25,check,Identify committed skill and handle ambiguity,test/cli.test.ts
+skills/maintain-verification-skill/SKILL.md,4922,27-31,judgment,Index review and source fan-out,retire general workflow
+skills/maintain-verification-skill/SKILL.md,4922,33,check,Health checks and evidence isolation,test/cli.test.ts + test/recovery.test.ts
+skills/maintain-verification-skill/SKILL.md,4922,33-35,judgment,Live recipes and drift versus product defects,stage judgment
+skills/maintain-verification-skill/SKILL.md,4922,37-39,judgment,Publication and scratch notes,retire general workflow
+skills/in-your-own-words/SKILL.md,315,1-7,judgment,Summarize intent,review stage
+skills/reframe/SKILL.md,1330,1-10,judgment,Select terminology and competing problems,planning stage
+skills/reframe/SKILL.md,1330,11-16,judgment,Term counts analogies and link research,incompatible with local-only planning
+skills/README.md,800,1-3,code,Upstream origin and MIT notices,skills/LICENSE
+skills/README.md,800,5-7,code,Stage selection,src/skills.ts
+skills/README.md,800,9,judgment,Vendor refresh workflow,obsolete
+skills/README.md,800,11,code,Ronde self-verification,test/integration/project.ts
+skills/verify-ronde/SKILL.md,3502,1-8,check,Independent read-only verification and environment,test/harness.test.ts + test/sandbox.test.ts
+skills/verify-ronde/SKILL.md,3502,10,check,Issue requirements and revision,test/evidence.test.ts + test/drift.test.ts
+skills/verify-ronde/SKILL.md,3502,11,check,Orchestration constraints,test/fitness.test.ts
+skills/verify-ronde/SKILL.md,3502,12,check,CLI entry points,test/cli.test.ts
+skills/verify-ronde/SKILL.md,3502,13-14,check,Temporary repos and behavioral fitness,test/fitness.test.ts + test/phase5.test.ts + test/phase6.test.ts
+skills/verify-ronde/SKILL.md,3502,15,check,Forge and driver behavior,test/integration/gitlab.ts + test/integration/harness.ts
+skills/verify-ronde/SKILL.md,3502,16,check,Global scheduling and tools,test/integration/global.ts + test/integration/mcp.ts
+skills/verify-ronde/SKILL.md,3502,17,check,Authorization and locks,test/coordinator.test.ts + test/daemon.test.ts
+skills/verify-ronde/SKILL.md,3502,18,check,Browser viewport and keyboard,test/integration/ui.ts + test/integration/browser.ts
+skills/verify-ronde/SKILL.md,3502,19,check,One result per ID and defect payload,src/review.ts + test/verdicts.test.ts
+examples/inbox/skills/verify-inbox/SKILL.md,435,1-6,check,Count boundaries theme and selected SVG,examples/demo-agent.mjs + test/integration/package.ts
+test/integration/ablation/seed/.agents/skills/verify-slots/SKILL.md,467,1-3,check,Interval boundaries and input preservation,test/integration/ablation/exhaustive.mjs + pinned Git blob in measure.ts
+agent_orchestrator.md,4854,1-5,judgment,Single user product and final merge,minimal root
+agent_orchestrator.md,4854,7-13,check,Clear unclear and visual planning paths,test/planning.test.ts
+agent_orchestrator.md,4854,15,code,Versioned brief,src/protocol.ts
+agent_orchestrator.md,4854,17-21,check,Label deduplication and concurrency,test/recovery.test.ts
+agent_orchestrator.md,4854,22,check,Dependencies and cycles,test/dependencies.test.ts
+agent_orchestrator.md,4854,23-24,check,Repair and resume without duplication,test/workflow.test.ts + test/recovery.test.ts
+agent_orchestrator.md,4854,26-28,check,Independent counterexamples,test/verdicts.test.ts
+agent_orchestrator.md,4854,30,check,Rule approval and refresh,test/maintenance.test.ts + test/phase6.test.ts
+agent_orchestrator.md,4854,32-37,check,Acceptance statuses and repair budget,test/workflow.test.ts + test/verdicts.test.ts
+agent_orchestrator.md,4854,39,check,Merge gate and invalidation,test/drift.test.ts + test/phase5.test.ts
+agent_orchestrator.md,4854,41-46,check,Acceptance scenarios,test/planning.test.ts + test/recovery.test.ts + test/workflow.test.ts
+agent_orchestrator.md,4854,48,code,Trial accounting,src/metrics.ts
+docs/FEATURE_MAP.md,20992,1-3,judgment,Project priorities,minimal root
+docs/FEATURE_MAP.md,20992,5-8,code,Repository scope and requirement IDs,src/protocol.ts
+docs/FEATURE_MAP.md,20992,21,code,Historical vendored skill source,replaced by typed stage defaults in src/skills.ts
+docs/FEATURE_MAP.md,20992,9,check,"FITNESS-01 Isolation, approval, model budget and incremental revalidation",test/fitness.test.ts
+docs/FEATURE_MAP.md,20992,10,check,COORD-01 Per-issue intent survives decisions and restarts,test/coordinator.test.ts
+docs/FEATURE_MAP.md,20992,11,check,"COORD-02 Fault identity, backoff, retests, conflict advice and audit",test/coordinator.test.ts + npm run test:coordinator-ui -- --all
+docs/FEATURE_MAP.md,20992,12,check,"GLOBAL-01 Registry selection, trusted roots and issue namespace",test/repositories.test.ts + npm run test:global -- --all
+docs/FEATURE_MAP.md,20992,13,check,"GLOBAL-02 Global synchronization, continuous dispatch and scoped cancellation",test/integration/global.ts + test/repositories.test.ts
+docs/FEATURE_MAP.md,20992,14,check,MCP-01 Explicit and automatic server grants,test/mcp.test.ts + test/integration/global.ts
+docs/FEATURE_MAP.md,20992,15,check,MCP-02 Approved stdio and HTTP adapters,npm run test:mcp + test/integration/mcp-http.ts
+docs/FEATURE_MAP.md,20992,16,check,MCP-03 Tool execution evidence and recovery,test/integration/mcp-lifecycle.ts + npm run test:mcp -- --package
+docs/FEATURE_MAP.md,20992,17,check,"CLI-01 Help, version, JSON and closed pipes",test/cli.test.ts + test/output.test.ts + test/recovery.test.ts
+docs/FEATURE_MAP.md,20992,18,check,CLI-02 Target discovery and doctor diagnostics,test/cli.test.ts
+docs/FEATURE_MAP.md,20992,19,check,"FORGE-01 GitLab namespaces, dependencies and MR links",test/gitlab.test.ts + test/integration/gitlab.ts
+docs/FEATURE_MAP.md,20992,20,check,"AGENT-01 Per-stage drivers, final output and token accounting",test/harness.test.ts + test/integration/harness.ts + test/recovery.test.ts
+docs/FEATURE_MAP.md,20992,21,check,"SKILL-01 Baseline overrides, head verification and installed stage inputs",test/planning.test.ts + test/maintenance.test.ts + test/integration/package.ts
+docs/FEATURE_MAP.md,20992,22,check,"PLAN-01 Clarity, source references and versioned criteria",test/planning.test.ts
+docs/FEATURE_MAP.md,20992,23,check,"PLAN-02 Question history, SVG viewport safety and revisions",test/planning.test.ts
+docs/FEATURE_MAP.md,20992,24,check,"QUEUE-01 Labels, concurrency, ownership and worktree isolation",test/recovery.test.ts + test/drift.test.ts + npm run test:stress + npm run test:backlog
+docs/FEATURE_MAP.md,20992,25,check,CONFIG-01 Mid-run configuration invalidation,test/configuration.test.ts
+docs/FEATURE_MAP.md,20992,26,check,"QUEUE-02 Confirmed dependencies, cycles and rebasing after merge",test/dependencies.test.ts + test/workflow.test.ts + npm run test:chain
+docs/FEATURE_MAP.md,20992,27,check,"RECOVERY-01 Detached jobs, receipts, identity and restart",test/recovery.test.ts + npm run test:crash + npm run test:handoff
+docs/FEATURE_MAP.md,20992,28,check,"REVIEW-01 Required checks, reproducible probes and item-level acceptance",test/evidence.test.ts + test/verdicts.test.ts + test/workflow.test.ts + npm run test:repair
+docs/FEATURE_MAP.md,20992,29,check,AUDIT-01 Offline audit including archived tasks,test/audit.test.ts + test/integration/package.ts + npm run test:watch
+docs/FEATURE_MAP.md,20992,30,check,"RULES-01 Requirement traceability, old and new assertions, reuse and approval",test/maintenance.test.ts + test/phase6.test.ts + npm run test:rules + npm run test:approval
+docs/FEATURE_MAP.md,20992,31,check,SANDBOX-01 Sandbox enforcement and named check bridge,test/sandbox.test.ts + test/harness.test.ts
+docs/FEATURE_MAP.md,20992,32,check,"DAEMON-01 Single writer, socket routing and worker limits",test/daemon.test.ts + test/coordinator.test.ts
+docs/FEATURE_MAP.md,20992,33,check,PERF-01 Incremental invalidation and parallel verification,test/phase5.test.ts + test/phase6.test.ts
+docs/FEATURE_MAP.md,20992,34,check,"PR-01 PR identity, CI retries, explicit defects and revalidation",test/github.test.ts + test/drift.test.ts + npm run test:stack
+docs/FEATURE_MAP.md,20992,35,check,"MR-01 MR reuse, pipeline and dependency release",test/gitlab.test.ts + test/integration/gitlab.ts
+docs/FEATURE_MAP.md,20992,36,check,"REPORT-01 Report groups, attention filter and historical reconstruction",test/report.test.ts + npm run test:browser -- --all + npm run test:operator
+docs/FEATURE_MAP.md,20992,37,check,"UI-01 Single-project inspection, evidence and usage",test/ui.test.ts + npm run test:ui -- --all
+docs/FEATURE_MAP.md,20992,38,check,UI-02 Confirmed workbench mutations,test/integration/workbench.ts
+docs/FEATURE_MAP.md,20992,39,check,"UI-03 Large queue paging, keyboard navigation and search",npm run test:workspace -- 2500 --all
+docs/FEATURE_MAP.md,20992,40,check,UI-04 Independent design comparison and feedback,test/integration/ui.ts
+docs/FEATURE_MAP.md,20992,41,check,"TRIAL-01 Decision minutes, usage, regressions and savings",test/cli.test.ts + test/metrics.test.ts + test/recovery.test.ts + test/codex.test.ts + test/integration/browser.ts
+docs/architecture.md,32788,1-5,check,Agent trust boundary,src/agent.ts + test/harness.test.ts
+docs/architecture.md,32788,7-41,code,Stage graph,src/state-machine.ts + src/engine.ts
+docs/architecture.md,32788,43-72,code,Module responsibilities and service graph,src/cli.ts + src/engine.ts
+docs/architecture.md,32788,74-80,check,Multi-repo scheduling and stops,test/repositories.test.ts + test/integration/global.ts
+docs/architecture.md,32788,82-86,check,Worker-only tools,test/mcp.test.ts + test/integration/mcp.ts
+docs/architecture.md,32788,88-94,check,Local workbench permissions and control,test/ui.test.ts + test/integration/workbench.ts
+docs/architecture.md,32788,96-98,check,SQLite layout and cold records,test/state-machine.test.ts
+docs/architecture.md,32788,99,check,Leases and conflict selection,test/phase6.test.ts + test/recovery.test.ts
+docs/architecture.md,32788,100,check,Execution keys and receipts,test/recovery.test.ts
+docs/architecture.md,32788,101,check,Bound evidence,test/evidence.test.ts
+docs/architecture.md,32788,102,check,OS sandbox,test/sandbox.test.ts
+docs/architecture.md,32788,103,check,Test overlays,test/phase6.test.ts
+docs/architecture.md,32788,104,check,Publication identity,test/github.test.ts + test/gitlab.test.ts
+docs/architecture.md,32788,105,check,Read-only reports and repair ledger,test/report.test.ts + test/phase6.test.ts + test/github.test.ts
+docs/architecture.md,32788,107-114,check,Coordinator intent dispatch limits and recovery,test/coordinator.test.ts
+docs/architecture.md,32788,116-128,code,Test invocation and prerequisites,package.json
+docs/architecture.md,32788,130-153,code,Suite index,test/*.test.ts
+docs/architecture.md,32788,155-183,code,Integration and stress scripts,package.json + test/integration + test/stress
+docs/task-refact.md,15362,1-9,judgment,Historical rewrite mandate and priorities,retire plan
+docs/task-refact.md,15362,11-16,check,Human merge isolation drivers and proof,test/fitness.test.ts + test/phase5.test.ts + test/mcp.test.ts
+docs/task-refact.md,15362,18-24,judgment,Compatibility and migration allowances,retire plan
+docs/task-refact.md,15362,26-30,judgment,Sequence and commit policy,retire plan
+docs/task-refact.md,15362,32-39,check,Retire guardian,test/fitness.test.ts
+docs/task-refact.md,15362,40-44,check,No separate hash-decision session,test/fitness.test.ts + test/coordinator.test.ts
+docs/task-refact.md,15362,45-49,code,Semantic execution identity,src/jobs.ts + src/runner.ts
+docs/task-refact.md,15362,50-65,code,Task-state discriminants and transition authority,src/state-machine.ts + src/model.ts
+docs/task-refact.md,15362,50-65,judgment,Exact proposed shape of legacy rewrite,historical proposal
+docs/task-refact.md,15362,66-75,check,Separate hot queries and cold payloads,test/state-machine.test.ts
+docs/task-refact.md,15362,76-81,check,Daemon routing and worker limits,test/daemon.test.ts + test/recovery.test.ts
+docs/task-refact.md,15362,82-87,code,Dispatch wakes and supervised jobs,src/engine.ts + src/runner.ts
+docs/task-refact.md,15362,88-91,check,Remote poll count,test/fitness.test.ts
+docs/task-refact.md,15362,92-100,check,Network credentials Git and writes,test/sandbox.test.ts + test/harness.test.ts
+docs/task-refact.md,15362,101-105,check,Sandboxed feedback bridge,test/sandbox.test.ts
+docs/task-refact.md,15362,106-115,check,Base revalidation and strict mode,test/phase5.test.ts + test/state-machine.test.ts
+docs/task-refact.md,15362,116-122,check,Parallel lanes and early abort,test/phase5.test.ts
+docs/task-refact.md,15362,123-127,check,Risk thresholds and skips,test/phase5.test.ts
+docs/task-refact.md,15362,128-136,check,Old and new assertions on opposite revisions,test/phase6.test.ts
+docs/task-refact.md,15362,137-142,check,Repair memory failures and rewind,test/phase6.test.ts + test/github.test.ts
+docs/task-refact.md,15362,143-146,check,Conflict deferral,test/phase6.test.ts
+docs/task-refact.md,15362,147-149,judgment,Historical documentation deliverables,retire plan
+docs/task-refact.md,15362,150-157,check,Phase acceptance scenarios,test/phase5.test.ts + test/phase6.test.ts
+docs/task-refact.md,15362,158-164,judgment,Reporting choices,retire plan
+docs/task-refact.md,15362,165-167,check,Compiler and regression policy,test/fitness.test.ts
+docs/task-refact.md,15362,168-169,judgment,Disclose limitations and prescribed reading order,retire plan
+docs/proposals/coordinator-agent.md,9846,1-7,code,Optional coordinator status,src/coordination.ts
+docs/proposals/coordinator-agent.md,9846,9-17,judgment,Historical examples and motivation,obsolete proposal
+docs/proposals/coordinator-agent.md,9846,19-26,judgment,Proposed diagnosis role,retired standalone diagnosis
+docs/proposals/coordinator-agent.md,9846,28-39,check,Failure identity oscillation and budgets,test/coordinator.test.ts + src/repair-strategy.ts
+docs/proposals/coordinator-agent.md,9846,41-45,check,Authorization action limits and retests,test/coordinator.test.ts
+docs/proposals/coordinator-agent.md,9846,46,judgment,Proposed diagnosis permissions,retired standalone diagnosis
+docs/proposals/coordinator-agent.md,9846,48-56,code,Leases recovery and event timeline,src/coordination-store.ts + src/coordinator-center.ts
+docs/proposals/coordinator-agent.md,9846,58-68,judgment,Out-of-band healing design,retired guardian
+docs/proposals/coordinator-agent.md,9846,70-78,judgment,Rollout and adoption threshold,historical proposal
+docs/agent-protocol.md,32182,1-21,code,Obsolete diagnosis RPC,retired subsystem covered by test/fitness.test.ts
+docs/agent-protocol.md,32182,23-49,code,Agent resolution inheritance,src/execution.ts
+docs/agent-protocol.md,32182,51-59,check,File tools and driver isolation,test/harness.test.ts + test/integration/harness.ts
+docs/agent-protocol.md,32182,61-65,code,Progress markers,src/live-coverage.ts
+docs/agent-protocol.md,32182,67-79,check,Codex profile and permissions,test/codex.test.ts
+docs/agent-protocol.md,32182,81-94,code,JSON transport,examples/demo-agent.mjs + src/usage.ts
+docs/agent-protocol.md,32182,95,check,Mutations and protected files,test/maintenance.test.ts + test/drift.test.ts
+docs/agent-protocol.md,32182,96-108,code,Request shape and return values,src/agent.ts + src/protocol.ts
+docs/agent-protocol.md,32182,110-132,check,Automatic tool subset,test/mcp.test.ts
+docs/agent-protocol.md,32182,134-157,code,Driver tool configuration,src/driver-settings.ts
+docs/agent-protocol.md,32182,159-169,check,Tool isolation and lifecycle,test/integration/mcp-lifecycle.ts + test/mcp.test.ts
+docs/agent-protocol.md,32182,171-198,code,Stage result schemas,src/protocol.ts
+docs/agent-protocol.md,32182,200-215,check,Sources planning questions and revisions,test/planning.test.ts
+docs/agent-protocol.md,32182,217-223,check,Visual alternatives and choices,test/planning.test.ts
+docs/agent-protocol.md,32182,225-229,code,Worker gaps and protected changes,src/work.ts
+docs/agent-protocol.md,32182,231-237,check,Independent review and skipped checks,test/workflow.test.ts + test/verdicts.test.ts
+docs/agent-protocol.md,32182,239-261,code,Item identifiers and evidence payloads,src/protocol.ts
+docs/agent-protocol.md,32182,263-265,check,Findings versus unverified claims,test/verdicts.test.ts
+docs/agent-protocol.md,32182,267-269,code,Committed skill resolution,src/skills.ts
+docs/agent-protocol.md,32182,271-288,check,Rule scope approval and traceability,test/maintenance.test.ts + test/phase6.test.ts
+README.md,33937,1-5,judgment,Product positioning and merge ownership,operator overview
+README.md,33937,7-16,code,Prerequisites and startup,package.json
+README.md,33937,18-45,check,Global actions and future registrations,test/integration/global.ts
+README.md,33937,47-64,check,Single repository access modes,test/ui.test.ts
+README.md,33937,66-83,code,Workbench actions,assets/ui/workspace.js
+README.md,33937,85-91,code,Example modes,src/demo.ts
+README.md,33937,93-135,check,Offline installation and demo,test/integration/package.ts
+README.md,33937,137-150,judgment,Trusted setup and project-specific verification,operator setup
+README.md,33937,152-167,code,Discovery and forge configuration,src/config.ts + src/hosting.ts
+README.md,33937,169-182,check,Run intent,test/coordinator.test.ts
+README.md,33937,184-192,code,Implementation and optional controls,src/config.ts + src/engine.ts
+README.md,33937,194-213,code,Driver selection and old vendor description,src/execution.ts + src/skills.ts
+README.md,33937,215-228,check,Task overrides,test/execution.test.ts
+README.md,33937,230-260,check,MCP selection and boundaries,test/mcp.test.ts
+README.md,33937,262-280,code,Checks and verification settings,src/config.ts
+README.md,33937,282-297,code,First run and evidence commands,src/args.ts
+README.md,33937,299-319,judgment,Intervention choices,operator procedures
+README.md,33937,321-346,check,Dependency syntax,test/dependencies.test.ts
+README.md,33937,348-350,check,Item completeness,test/evidence.test.ts
+README.md,33937,352-364,code,Trial metrics,src/metrics.ts
+README.md,33937,366-368,code,Integration commands,package.json
+README.md,33937,370,judgment,Trust and access limitations,operator warning
+README.md,33937,372-381,code,Documentation and test index,package.json
+docs/operations.md,72779,1-40,code,Local layout and receipts,src/config.ts + src/jobs.ts
+docs/operations.md,72779,42-44,judgment,Remote ownership backups and cleanup,operator procedure
+docs/operations.md,72779,46-63,check,Offline audit and status codes,test/audit.test.ts
+docs/operations.md,72779,64,judgment,Intervention after failure,operator procedure
+docs/operations.md,72779,66-83,check,Registry and safe roots,test/repositories.test.ts
+docs/operations.md,72779,85-103,check,Global scheduling and partial failure,test/integration/global.ts
+docs/operations.md,72779,105-123,check,Local access and permissions,test/ui.test.ts
+docs/operations.md,72779,125-141,code,Preflight job controls and progress,src/ui-actions.ts + src/ui-data.ts
+docs/operations.md,72779,143-152,check,Recovery and stale controls,test/integration/workbench.ts
+docs/operations.md,72779,154-166,code,Reports and JSON CLI,src/report.ts + src/cli.ts
+docs/operations.md,72779,168-172,check,Managed evidence and redaction,test/evidence.test.ts
+docs/operations.md,72779,174-205,code,Settings defaults and discovery,src/config.ts
+docs/operations.md,72779,207-223,check,Setup check exit codes and doctor,test/configuration.test.ts + test/verdicts.test.ts
+docs/operations.md,72779,225-233,code,GitLab locations,src/hosting.ts
+docs/operations.md,72779,234-235,judgment,Token access and trusted networks,operator procedure
+docs/operations.md,72779,236-255,check,GitLab dependencies MR gates and pipeline,test/gitlab.test.ts
+docs/operations.md,72779,257-275,check,GitHub reads CI states and retries,test/github.test.ts
+docs/operations.md,72779,277-285,check,Remote identity and ref safety,test/drift.test.ts
+docs/operations.md,72779,287-293,check,Changed policy,test/configuration.test.ts
+docs/operations.md,72779,295-299,code,Coordinator controls,src/coordination.ts
+docs/operations.md,72779,301-323,code,Task driver overrides history,src/execution.ts
+docs/operations.md,72779,325-358,code,MCP registration,src/mcp-policy.ts
+docs/operations.md,72779,360-391,check,Grants revocation and evidence,test/mcp.test.ts
+docs/operations.md,72779,393,judgment,Trust of external services,operator warning
+docs/operations.md,72779,395-413,code,Recovery status and skipped acceptance,src/model.ts + src/review.ts
+docs/operations.md,72779,415-427,check,Manual changes and retry,test/continuation.test.ts
+docs/operations.md,72779,429-451,check,Restart receipts and checkout integrity,test/recovery.test.ts + test/index-files.test.ts
+docs/operations.md,72779,453-465,check,Revisions approvals evidence,test/evidence.test.ts + test/maintenance.test.ts
+docs/operations.md,72779,467-475,check,Draft withdrawal and identity drift,test/drift.test.ts
+docs/operations.md,72779,477-487,code,Trial calculations,src/metrics.ts
+docs/coordinator.md,10103,1-5,code,Coordinator overview and retired controls,src/coordination.ts
+docs/coordinator.md,10103,7-25,check,Start stop and reauthorize,test/coordinator.test.ts
+docs/coordinator.md,10103,27-57,code,Modes and options,src/config.ts
+docs/coordinator.md,10103,59-65,check,Budgets retries and retests,test/coordinator.test.ts
+docs/coordinator.md,10103,67-76,code,History and audit commands,src/args.ts
+docs/coordinator.md,10103,78-84,judgment,Operator response to incidents,operator procedure
+docs/coordinator.md,10103,86-90,code,Recovery and release metrics,src/coordinator-center.ts
+docs/validation.md,30622,1-10,judgment,Historical scope and limitations,prior machines and revisions
+docs/validation.md,30622,12-16,code,Build identity computation,test/integration/ablation/source.ts
+docs/validation.md,30622,18-29,judgment,Prior release measurements,historical evidence
+docs/validation.md,30622,30-37,code,Superseded test and guardian index,package.json
+docs/validation.md,30622,38-75,judgment,Prior integration results and scope,historical evidence
+docs/validation.md,30622,76-127,judgment,Interrupted versus complete runs,historical evidence
+docs/validation.md,30622,129-143,judgment,Backlog comparison and caveats,historical evidence
+docs/validation.md,30622,145-157,code,Browser command index,package.json
+docs/validation.md,30622,159-171,judgment,Reader timing comparison,docs/benchmarks/reader.json
+docs/benchmarks/coordinator.md,18254,1-19,judgment,Interpretation and limitations,prior experiment
+docs/benchmarks/coordinator.md,18254,20-41,check,Attempts eligible pairs and chart,test/ablation.test.ts
+docs/benchmarks/coordinator.md,18254,42-65,judgment,Task choice and evolving protocol,prior experiment
+docs/benchmarks/coordinator.md,18254,66-80,code,Rechecks and eligibility,test/integration/ablation/recheck.ts
+docs/benchmarks/coordinator.md,18254,81-94,check,False assertions and exhaustive rerun,test/integration/ablation/exhaustive.mjs
+docs/benchmarks/coordinator.md,18254,95-116,code,Reproduction commands,test/integration/ablation/summarize.ts
+docs/benchmarks/coordinator.md,18254,117-131,judgment,Live run authorization and effects,operator warning
+.agents/skills/interrogate/LICENSE,1067,-,legal,No instruction claims,License or notice
+.agents/skills/maintain-verification-skill/LICENSE,1067,-,legal,No instruction claims,License or notice
+.agents/skills/sharpen/LICENSE,1067,-,legal,No instruction claims,License or notice
+assets/ui/fonts/NOTICE,459,-,legal,No instruction claims,License or notice
+docs/benchmarks/coordinator.json,43285,-,artifact,No instruction claims,Benchmark data
+docs/benchmarks/coordinator.svg,9656,-,artifact,No instruction claims,Benchmark data
+docs/benchmarks/reader.json,8616,-,artifact,No instruction claims,Benchmark data
+scripts/licenses/saxes-LICENSE,3011,-,legal,No instruction claims,License or notice
+skills/in-your-own-words/LICENSE,1067,-,legal,No instruction claims,License or notice
+skills/interrogate/LICENSE,1067,-,legal,No instruction claims,License or notice
+skills/maintain-verification-skill/LICENSE,1067,-,legal,No instruction claims,License or notice
+skills/reframe/LICENSE,1067,-,legal,No instruction claims,License or notice
+skills/sharpen/LICENSE,1067,-,legal,No instruction claims,License or notice

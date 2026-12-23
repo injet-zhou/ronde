@@ -159,7 +159,26 @@ export function lab(
       throw error;
     }
   };
-  return { ...f, setup, requests, trace };
+  // Concurrent readers can reach the trace in either order, on the same revision.
+  function assertStages(...expected: (string | ["review", "verify"])[]) {
+    const trace = requests();
+    let index = 0;
+    for (const step of expected) {
+      if (typeof step === "string") {
+        assert.equal(trace[index++]?.stage, step);
+        continue;
+      }
+      const pair = trace.slice(index, index + 2);
+      assert.deepEqual(pair.map((r) => r.stage).sort(), step);
+      assert.ok(pair[0]!.head && pair[0]!.base);
+      assert.equal(pair[0]!.head, pair[1]!.head);
+      assert.equal(pair[0]!.base, pair[1]!.base);
+      assert.equal(pair[0]!.issue.number, pair[1]!.issue.number);
+      index += 2;
+    }
+    assert.equal(trace.length, index);
+  }
+  return { ...f, setup, requests, assertStages, trace };
 }
 
 export function enableVerify(f: ReturnType<typeof local>) {

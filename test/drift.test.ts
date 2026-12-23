@@ -318,10 +318,7 @@ test("switching the configured Agent rechecks the same PR and keeps the accepted
   assert.notEqual(ready.checks.items[0].dir, initial.checks.items[0].dir);
   assert.notEqual(ready.review.dir, initial.review.dir);
   assert.notEqual(ready.verification.dir, initial.verification.dir);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"], ["review", "verify"]);
 });
 
 test("a scheduler rechecks labels on revisions observed only by another controller", (t) => {

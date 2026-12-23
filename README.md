@@ -138,7 +138,7 @@ node dist/cli.js -C "$DEMO" status
 
 1. 离线安装后可直接使用 `ronde`。源码安装可在构建后执行 `npm link`。也可以将下文的 `ronde` 替换为 `node /绝对路径/ronde/dist/cli.js`。
 2. 进入要处理的可信仓库，配置 Git 提交身份和同仓库远端的推送权限。GitHub 使用已登录的 [GitHub CLI](https://cli.github.com/)，GitLab 使用 API 令牌。另需准备本机已登录的 Agent CLI。
-3. 如需逐项独立验收，确认目标分支包含仓库专用的 `verify-xxx/SKILL.md`。没有验收 Skill 时可省略下例中的 `--verify`。参考[演示仓库的验收说明](examples/inbox/skills/verify-inbox/SKILL.md)和[Agent 协议](docs/agent-protocol.md)写明真实用户路径、取证方法和应保留的旧行为。
+3. 如需独立验收，先将用于验收的步骤和取证方法提交到项目目标分支的 `verify-xxx/SKILL.md`。无需独立验收时可省略下例中的 `--verify`。
 
 在项目目录运行一次 `init`。下面以 GitHub 为例，GitLab 用户请选用[对应的初始化命令](#选择托管平台)。
 
@@ -181,15 +181,15 @@ ronde run --watch
 
 先记录建议可用 `observe`，逐步开放恢复策略可用 `adaptive`。请参阅[协调器手册](docs/coordinator.md)和[同模型耗时对照](docs/benchmarks/coordinator.md)。
 
-### v2 核心架构与可选项
+### 运行选项
 
-- **Daemon 控制面**：`run --watch`（及 `--global --watch`）持有 `daemon.lock` 硬锁拒绝双开，并托管本地 Unix Socket 控制面（`daemon.sock`），可用 `ronde daemon status` / `ronde daemon stop` 管理。Daemon 运行时，常规 CLI mutation（`sync`/`run`/`pause`/`retry`/`choose`/`answer` 等）与工作台操作经 Socket 路由到唯一写入者并共享同一个全局 `WorkerPool`；未启动时单次命令直接内嵌执行。
-- **执行沙箱 (`sandbox`)**：支持 `"auto" | "bwrap" | "off"`（默认 `"auto"`）。Linux 上可用时使用 `/usr/bin/bwrap` 隔离 `checks` 以及 Pi/OpenCode `implement` 阶段唯一受控 MCP 工具 `run_check`（只接受已配置的检查名称，无网络、`.git` 只读）；不可用时降级为 `env-only` 并由 `ronde doctor` 显式报告。Pi/OpenCode 始终不开放宿主机 `bash`。
-- **增量基线失效 (`strictBaseRevalidation`)**：默认 `false`。上游推进时通过临时对象目录 `git merge-tree` 与路径交集判定，无冲突且无交集时保留 LLM 审查与验收并重跑确定性 `checks`（期间暂撤就绪态直至检查通过）；高敏感仓库可设为 `true` 切回全量重审。
-- **并行验证 (`parallelVerify`)**：默认 `true`。在草稿推送与标签复核后并行运行只读 `review` 与 `verify`（任一发现缺陷即通过 `AbortSignal` 提前取消另一在途会话）。
-- **风险分层 (`riskPolicy`)**：支持 `{ lowMaxFiles, lowMaxLines, highPaths, lowFastTrack }`；`lowFastTrack: true` 时仅含测试或纯文档的小改动跳过独立验收会话。
-- **规则审批模式 (`ruleApprovalMode`)**：支持 `"gate"`（默认）或 `"evidence"`。被 `checks` 实际执行的受保护测试通过旧断言不变性且新测试能复现失败时自动放行；新测试未在旧基线复现失败会自动打回 Worker 补强断言；`"evidence"` 模式会在 PR 正文显著渲染需合并前人工确认的规则变更告警。
-- **Schema v2**：SQLite `PRAGMA user_version = 2`（冷热分离表 `tasks` / `task_specs` / `task_runs` / `task_artifacts`），不兼容旧版数据库。
+- 用 `ronde daemon status` 和 `ronde daemon stop` 查看和停止常驻调度。每个数据目录只能启动一个常驻写入者。
+- `sandbox` 默认为 `auto`。运行 `ronde doctor` 核对隔离方式。显示 `env-only` 时，检查进程能访问宿主机文件。需要强制隔离时设为 `bwrap`。
+- 上游推进后，无冲突且改动路径不相交时只重跑检查。若需重新审查和验收，设置 `strictBaseRevalidation: true`。
+- 需要顺序审查和验收时设置 `parallelVerify: false`。
+- `riskPolicy.lowFastTrack` 允许小范围测试或文档改动跳过独立验收。
+- `ruleApprovalMode` 默认为 `gate`。选择 `evidence` 后，请在合并前确认 PR 正文中的规则变更告警。
+- 升级前请备份数据库。当前版本使用 SQLite schema v2，与旧版数据库不兼容。
 
 ### 为不同阶段选择执行器
 
@@ -208,9 +208,9 @@ ronde run --watch
 }
 ```
 
-Pi 和 OpenCode 默认使用独立的文件工具会话，仅实现和规则维护可写。命令行测试由 `checks` 运行。若仓库的验收 Skill 需要自行启动服务、运行 Shell 或操作浏览器，请为 `verify` 配置具备相应工具的执行器。详见[完整 GitLab 配置](examples/ronde.gitlab.config.json)和[各执行器的能力](docs/agent-protocol.md)。
+Pi 和 OpenCode 默认使用独立的文件工具会话，仅实现和规则维护可写。命令行测试由 `checks` 运行。若仓库的验收 Skill 需要自行启动服务、运行 Shell 或操作浏览器，请为 `verify` 配置具备相应工具的执行器。详见[完整 GitLab 配置](examples/ronde.gitlab.config.json)和[执行器配置](docs/operations.md#执行器配置)。
 
-通用 Skill 来自 [injet-zhou/pstack-forked](skills/README.md)，安装包内附固定版本，运行时无需下载。仓库在基线提交里提供的同名 Skill 仍优先，项目验收继续使用仓库自己的 `verify-xxx`。
+规划、审查和规则维护优先使用项目基线提交中的同名 Skill。未配置时使用内置阶段要求。独立验收使用项目指定的 `verify-xxx`。
 
 ### 为单项任务选择执行器和模型
 
@@ -257,7 +257,7 @@ ronde history 43
 ronde audit 43
 ```
 
-授权只在该任务的实现和修复会话中生效。协调 Agent、独立审查、验收、规则维护和仓库检查都拿不到调用权。即使只允许一个工具，服务仍可能读写文件或访问外部系统。请核对服务实现、数据范围与凭据权限。详见[授权和审计](docs/operations.md#任务级-mcp)与[执行器接入协议](docs/agent-protocol.md#按任务提供-mcp)。
+授权只在该任务的实现和修复会话中生效。协调 Agent、独立审查、验收、规则维护和仓库检查都拿不到调用权。即使只允许一个工具，服务仍可能读写文件或访问外部系统。请核对服务实现、数据范围与凭据权限。详见[授权和审计](docs/operations.md#任务级-mcp)。
 
 ### 配置检查和验收
 
@@ -347,7 +347,7 @@ Issue 模板也可将编号放在 `### Dependencies`、`### 依赖` 等 Markdown
 
 ### 逐条验收
 
-Issue 里的 Markdown 任务框会逐项编号。也可以写一行 `验收标准：`，下方紧跟项目符号或编号列表。`## 验收条件` 等标题下的列表也能识别。启用独立验收后，每一条都需要验收会话提供做法、观察和证据。`I1`、`I2` 等对应原文，`R1`、`R2` 等对应最新修订。漏项会保留草稿，补齐后再核对。更多格式见[验收协议](docs/agent-protocol.md)。
+Issue 里的 Markdown 任务框会逐项编号。也可以写一行 `验收标准：`，下方紧跟项目符号或编号列表。`## 验收条件` 等标题下的列表也能识别。启用独立验收后，每一条都需要验收会话提供做法、观察和证据。`I1`、`I2` 等对应原文，`R1`、`R2` 等对应最新修订。漏项会保留草稿，补齐后再核对。
 
 ### 复盘是否省时
 
@@ -363,19 +363,9 @@ ronde metrics --json
 
 “试运行”页会列出节省、持平和多用时间的任务数，并给出每项节省分钟数的中位数。可以按编号、标题或备注搜索，筛出还需补录的任务、耗时增加的任务或发现回归的任务。筛选只改变列表，顶部统计仍覆盖全部已合并任务。
 
-## 运行边界与开发
-
-`npm run test:global -- --all` 覆盖多仓库调度、登记与三浏览器操作。`npm run test:global-forges` 同时调度模拟 GitHub 与 GitLab 的同号任务。`npm run test:global-load -- --all` 复测 10 个仓库共 1 万项任务。`npm run test:mcp` 使用本机 Codex、Pi、OpenCode 和自定义执行器，模型服务与 MCP 测试端点均在本地模拟。
+## 运行边界
 
 只在可信仓库和受控标签下使用。各 Worktree 共享 Git 元数据和当前用户权限。检查命令和自定义 Agent 以本地用户身份执行。原始 Issue、提示、日志和本地报告可能包含敏感信息。使用在线模型时，Agent 会将相关内容发给模型服务。PR 或 MR 中的证据会向仓库读者展示，应避免包含凭据和隐私数据。
 
 - [配置与恢复手册](docs/operations.md) 说明状态、合并条件、证据位置与常见故障。
-- [Agent 协议](docs/agent-protocol.md) 说明 Codex、Pi、OpenCode、自定义 CLI、返回格式和仓库 Skill。
-- [架构与验收](docs/architecture.md) 说明 Effect 服务、调度、持久化和测试。
 - [本地验证记录](docs/validation.md) 列出实测场景、恢复结果、性能对照和离线模拟边界。
-- [Ronde 的 Feature Map](docs/FEATURE_MAP.md) 和[仓库验收 Skill](skills/verify-ronde/SKILL.md) 展示如何维护已有项目的行为和验证覆盖。
-- [原始需求](agent_orchestrator.md) 是本版的范围依据。
-
-`npm run check` 执行严格类型检查、构建和离线回归。`npm run test:gitlab -- --browser` 在本机模拟带子路径的 GitLab 并检查工作台链接。加上 `--tls` 可使用 OpenSSL 生成临时证书，验证内网 CA 配置。`npm run test:harness` 使用已安装的 Pi 和 OpenCode 对接回环服务，无需模型账号。
-
-`npm run test:ui -- --all` 覆盖工作台与盲测工具的三浏览器验证，`npm run test:workspace -- 2500 --all` 验证大队列的搜索、滚动和分批显示。`npm run release` 在 `release/` 输出离线包和 SHA-256 校验文件，并用独立的空缓存验证安装和演示。`npm run test:handoff` 用这个安装包演练实现中断、跨进程恢复和人工审批。`npm run test:github`、`npm run test:codex` 分别调用已安装的真实 CLI，服务端响应由本机模拟。`npm run test:stack` 在同一条任务上联合验证两个 CLI。`npm run test:chain` 验证 A 和 C 并行、B 等待 A 的 PR 合入并读取新基线。用 `npm run test:chain -- 10` 可以验证默认并行上限。`npm run test:rules` 验证只涉及受保护文件的任务、修复和审批。`npm run test:approval` 演练驳回、重新提议和确认断言变更。`npm run test:repair` 覆盖检查失败、反例复现、两轮修复和补齐环境后恢复验收。`npm run test:project` 对 Ronde 本身的源码副本执行一次完整的项目演练。`npm run test:browser -- --all` 验证三种浏览器引擎中的本地报告。构建离线包后，可用 `npm run test:operator` 复跑浏览器复制命令、终端执行和结果核对。并发、轮询和长时间测试的运行方式见[架构与验收](docs/architecture.md)。

@@ -18,17 +18,22 @@ test("maintenance ties each rule to an acceptance requirement and its commit rer
   f.setup(worker + review.replace("features:[]", 'features:["F1"]') + maintenance + verification);
   const [task] = JSON.parse(f.cli("run", "--json"));
   assert.equal(task.status, "ready", task.message);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "maintain", "review", "verify"],
-  );
-  const maintainer = f.requests().find((r) => r.stage === "maintain")!;
+  const requests = f.requests();
+  f.assertStages("assess", "implement", "review", "maintain", ["review", "verify"]);
+  for (const request of requests.slice(4)) assert.equal(request.head, task.head);
+  assert.notEqual(requests[2]!.head, task.head);
+  const maintainer = requests.find((r) => r.stage === "maintain")!;
   assert.equal(maintainer.skill.name, "maintain-verification-skill");
-  assert.match(maintainer.skill.content, /Index hygiene/);
-  const reviewer = f.requests().find((r) => r.stage === "review")!;
-  assert.match(reviewer.skill.content, /Adversaries try to break/);
+  assert.deepEqual(maintainer.outputSchema.required, ["summary", "gaps", "changes"]);
+  assert.deepEqual(maintainer.features, ["F1"]);
+  const reviewer = requests.find((r) => r.stage === "review")!;
+  assert.equal(reviewer.skill.name, "interrogate");
+  assert.ok(reviewer.outputSchema.required.includes("probes"));
   assert.equal(reviewer.skill.references[0].name, "in-your-own-words");
-  assert.match(reviewer.skill.references[0].content, /Restate in your own words/);
+  for (const skill of [maintainer.skill, reviewer.skill, ...reviewer.skill.references]) {
+    assert.equal(skill.path, "bundled/" + skill.name);
+    assert.ok(skill.content.trim());
+  }
   assert.match(reviewer.instructions, /probes/);
   assert.equal(task.maintenance.changes[0].requirementIds[0], "A1");
   assert.match(
@@ -773,10 +778,7 @@ test("a verification-only issue creates one real rule commit without unrelated w
   f.setup(ruleOnlyWorker + maintenance + review + verification);
   const [ready] = JSON.parse(f.cli("run", "--json"));
   assert.equal(ready.status, "ready", ready.message);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "maintain", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", "maintain", ["review", "verify"]);
   const request = f.requests()[2]!;
   assert.equal(request.ruleRequest.summary, "Cover the numbered empty state");
   assert.equal(request.diff, "");
@@ -813,10 +815,7 @@ test("a requested rule change cannot disappear behind a successful no-op, and re
   const [ready] = JSON.parse(f.cli("run", "--json"));
   assert.equal(ready.status, "ready", ready.message);
   assert.equal(ready.repairs, 0);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "maintain", "maintain", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", "maintain", "maintain", ["review", "verify"]);
 });
 
 test("a mix of behavior and protected tests reaches required checks only after an approved rule update", (t) => {

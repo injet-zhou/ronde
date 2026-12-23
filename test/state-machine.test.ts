@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { Effect } from "effect";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -7,8 +8,32 @@ import { fileURLToPath } from "node:url";
 import { applyTaskTransition, newTask, type Issue, type Task } from "../src/model.ts";
 import { load, locate } from "../src/config.ts";
 import { transition, type TaskState } from "../src/state-machine.ts";
+import { Store } from "../src/store.ts";
 import { green, review, worker } from "./actors.ts";
 import { lab, ticket } from "./fixture.ts";
+
+test("a claim above SQLite's variable limit checks suspension once and hydrates only the winner", async (t) => {
+  const f = lab(t, [ticket(1), ticket(2)], { checks: green });
+  f.cli("sync");
+  const p = load(locate(f.repo));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const db = yield* Store;
+      const suspended = t.mock.method(db.coordination, "suspended");
+      const hydrate = t.mock.method(db, "get");
+      const queue = new Set(Array.from({ length: 40_000 }, (_, i) => i + 1));
+      const task = db.claimNext(queue, false);
+      assert.equal(task?.issue.number, 1);
+      assert.deepEqual(
+        hydrate.mock.calls.map((call) => call.arguments[0]),
+        [1],
+      );
+      assert.equal(suspended.mock.callCount(), 1);
+      assert.deepEqual([...queue], [2]);
+      db.release(1);
+    }).pipe(Effect.provide(Store.layer(p))),
+  );
+});
 
 test("reconcile transition enforces incremental vs strict base invalidation and plan reset", () => {
   const ready: TaskState = {

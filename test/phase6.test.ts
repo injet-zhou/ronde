@@ -1,5 +1,7 @@
 import { strict as assert } from "node:assert";
-import { writeFileSync } from "node:fs";
+import fs, { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { selectNonConflicting } from "../src/conflict-scheduler.ts";
@@ -109,8 +111,9 @@ test("maintenance intercepts genuinely broken old assertions on HEAD and flags u
 });
 
 test("structuredExcerpt preserves head error, failed cases and tail within budget", (t) => {
-  const f = lab(t, []);
-  const log = join(f.root, "big.log");
+  const dir = mkdtempSync(join(tmpdir(), "ronde-log-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "big.log");
   const head = "FIRST_ERROR: TypeError: cannot read properties of undefined\n";
   const mid = "ok 1 - filler line\n".repeat(300) + "not ok 42 - boundary case 99+\n";
   const tail = "SUMMARY: 1 failed, 300 passed\n";
@@ -122,6 +125,55 @@ test("structuredExcerpt preserves head error, failed cases and tail within budge
   assert.match(excerpt, /SUMMARY: 1 failed/);
 });
 
+test("structuredExcerpt counts UTF-8 bytes including separators and never splits a character", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ronde-log-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "check.log");
+  assert.throws(() => structuredExcerpt(path), { code: "ENOENT" });
+  for (const text of ["", "  \n", " 🧪错误\r\n"]) {
+    writeFileSync(path, text);
+    assert.equal(structuredExcerpt(path, Buffer.byteLength(text)), text.trim());
+  }
+  writeFileSync(
+    path,
+    "错🛑".repeat(400) + "\r\n✖ " + "坏🧪".repeat(500) + "\n" + "é结".repeat(600),
+  );
+  for (let bytes = 0; bytes <= 1024; bytes++) {
+    const text = structuredExcerpt(path, bytes);
+    assert.ok(Buffer.byteLength(text) <= bytes, "budget " + bytes);
+    assert.ok(text.isWellFormed());
+    assert.doesNotMatch(text, /\uFFFD/);
+  }
+  const first = "Error: 编译失败 🚨\n";
+  const noise = "中🌍".repeat(80);
+  writeFileSync(
+    path,
+    first + noise + "\n" + first.repeat(15) + "not ok 42 - 边界测试\n" + noise + "\n结束",
+  );
+  const small = structuredExcerpt(path, 256);
+  assert.equal(small.split("编译失败").length, 2);
+  assert.match(small, /not ok 42 - 边界测试[\s\S]*结束$/);
+  assert.ok(Buffer.byteLength(small) <= 256);
+  writeFileSync(path, "首错🛑\n" + "中".repeat(60000) + "\r\nnot ok 42 - 边界🧪\r\n");
+  truncateSync(path, 64 * 1024 * 1024);
+  appendFileSync(path, "\n总结 🎯");
+  const reads = t.mock.method(fs, "readSync");
+  const whole = t.mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  try {
+    const result = structuredExcerpt(path);
+    assert.ok(Buffer.byteLength(result) <= 4096);
+    assert.match(result, /^首错🛑[\s\S]*not ok 42 - 边界🧪[\s\S]*总结 🎯$/);
+    const bytes = reads.mock.calls.reduce((sum, call) => sum + (call.result ?? 0), 0);
+    assert.ok(bytes > 0 && bytes <= 1024 * 1024, "bytes read " + bytes);
+    assert.equal(whole.mock.callCount(), 0);
+  } finally {
+    reads.mock.restore();
+    whole.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test("repair loop injects attempt ledger with head error and diff, and resets on repeated failure signature", (t) => {
   const f = lab(t, [ticket(5)], {
     checks: [
@@ -130,7 +182,7 @@ test("repair loop injects attempt ledger with head error and diff, and resets on
         command: [
           process.execPath,
           "-e",
-          'console.log("HEAD_FIRST_ERROR: bad calc");console.log("x\\n".repeat(400));console.log("TAIL_END");process.exit(1)',
+          'console.log("HEAD_FIRST_ERROR: bad calc");console.log("x".repeat(4000));console.log("not ok 9 - 加法");console.log("y".repeat(4000));console.log("TAIL_END");process.exitCode=1',
         ],
       },
     ],
@@ -144,6 +196,7 @@ test("repair loop injects attempt ledger with head error and diff, and resets on
   // Round 2 receives Round 1's attempt ledger with head error and diff stat!
   assert.ok(repairs[0]!.attemptLedger?.length === 1);
   assert.match(repairs[0]!.attemptLedger![0]!.errorExcerpt, /HEAD_FIRST_ERROR/);
+  assert.match(repairs[0]!.attemptLedger![0]!.errorExcerpt, /not ok 9 - 加法[\s\S]*TAIL_END/);
   assert.match(repairs[0]!.attemptLedger![0]!.diffStat, /README\.md/);
   // Oscillation / repeated identical failure triggers branch reset to clean baseline.
   const events = JSON.parse(f.cli("history", "5", "--json"));

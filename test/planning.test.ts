@@ -41,8 +41,20 @@ test("an ambiguous visual issue asks for a choice using two samples of the same 
     ["assess", "reframe", "sharpen"],
   );
   const [, reframe, sharpen] = f.requests();
-  assert.match(reframe!.skill.content, /expert words/);
-  assert.match(sharpen!.skill.content, /deeper, not bigger/);
+  for (const request of [reframe!, sharpen!]) {
+    assert.equal(request.skill.path, "bundled/" + request.stage);
+    assert.ok(request.skill.content.trim());
+  }
+  assert.deepEqual(reframe!.outputSchema.required, ["page", "problem", "observations"]);
+  assert.deepEqual(sharpen!.problem, a.spec.problem);
+  assert.deepEqual(sharpen!.outputSchema.required, [
+    "draft",
+    "currentPath",
+    "proposal",
+    "comparison",
+    "page",
+    "directions",
+  ]);
   assert.match(sharpen!.instructions, /static SVG/);
   assert.notEqual(f.invoke("choose", "8", "3").status, 0);
   f.cli("choose", "8", "2");
@@ -168,7 +180,7 @@ test("sharpen rephrases three decisions by ID and records one answer for each, e
   assert.deepEqual(
     f
       .requests()
-      .at(-1)!
+      .findLast((r) => r.stage === "verify" && r.head === ready.head)!
       .requirements.filter((r: { id: string }) => r.id.startsWith("D"))
       .map((r: { criterion: string }) => r.criterion),
     [refined[2] + "\nDashboard", refined[0] + "\nOwners", refined[1] + "\nReport"],
@@ -518,7 +530,7 @@ test("a dependency-only replan keeps answers and verifies them together with new
     ready.spec.answers.map((a: { answer: string }) => a.answer),
     ["Project owner", "Overview"],
   );
-  const acceptance = f.requests().at(-1)!;
+  const acceptance = f.requests().findLast((r) => r.stage === "verify")!;
   assert.equal(acceptance.stage, "verify");
   assert.deepEqual(
     acceptance.requirements

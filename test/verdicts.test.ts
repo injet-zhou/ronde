@@ -112,6 +112,11 @@ test("acceptance failure returns reproducible findings twice on the same PR and 
   );
   for (const repair of repairs) {
     assert.equal(repair.feedback.stage, "verify");
+    assert.equal(repair.attemptLedger.length, repair.repair);
+    const last = repair.attemptLedger.at(-1);
+    assert.equal(last.stage, "verify");
+    assert.match(last.errorExcerpt, /Read item.*missing trailing period/);
+    assert.match(last.diffStat, /README\.md/);
     assert.deepEqual(repair.feedback.findings, [
       { steps: "Read item", expected: "end with period", actual: "missing trailing period" },
     ]);

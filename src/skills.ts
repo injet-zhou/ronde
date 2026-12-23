@@ -2,10 +2,8 @@ import { Effect } from "effect";
 import { git } from "./git.ts";
 import { skillDirs } from "./config.ts";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { attempt, problem } from "./errors.ts";
-import { readText } from "./files.ts";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { problem } from "./errors.ts";
 import type { Task } from "./model.ts";
 
 export function inside(root: string, path: string) {
@@ -66,23 +64,38 @@ export const committedFile = Effect.fn("git.committedFile")(function* (
   return file.content;
 });
 
-function bundled(name: string) {
-  const file = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", name, "SKILL.md");
-  if (!existsSync(file)) throw problem("缺少 Skill " + name);
-  return { name, path: "bundled/" + name, content: readText(file) };
-}
+// Keep the adapter's skill payload. The stage schema owns the result contract.
+const purposes = {
+  reframe: "Use repository terminology to distinguish plausible interpretations of the issue.",
+  sharpen: "Identify which unresolved choices would change the acceptance criteria.",
+  interrogate: "Look for real inputs that disprove the proposed change.",
+  "in-your-own-words": "Restate the user's goal independently of the proposed implementation.",
+  "maintain-verification-skill": "Distinguish missing coverage from product regressions.",
+};
+const bundled = (name: keyof typeof purposes) => ({
+  name,
+  path: "bundled/" + name,
+  content: purposes[name],
+});
 
-export const skill = Effect.fn("skill")(function* (t: Task, name: string, path?: string) {
-  if (path) return { name, path, content: yield* committedFile(t.worktree, t.head!, path) };
+export const verificationSkill = Effect.fn("verificationSkill")(function* (t: Task, path: string) {
+  const name = basename(dirname(path));
+  if (!name.startsWith("verify-") || basename(path) !== "SKILL.md")
+    return yield* problem("请指定仓库 verify-xxx/SKILL.md");
+  return { name, path, content: yield* committedFile(t.worktree, t.head!, path) };
+});
+
+export const skill = Effect.fn("skill")(function* (
+  t: Task,
+  name: Exclude<keyof typeof purposes, "in-your-own-words">,
+) {
   const override = yield* trackedText(
     t.worktree,
     t.base!,
     skillDirs.map((dir) => join(dir, name, "SKILL.md")),
   );
   if (override) return { name, ...override };
-  return yield* attempt(() =>
-    name === "interrogate"
-      ? { ...bundled(name), references: [bundled("in-your-own-words")] }
-      : bundled(name),
-  );
+  return name === "interrogate"
+    ? { ...bundled(name), references: [bundled("in-your-own-words")] }
+    : bundled(name);
 });

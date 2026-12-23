@@ -17,9 +17,8 @@ import {
   verificationSkipText,
   type Task,
 } from "./model.ts";
-import { basename, dirname } from "node:path";
 import { requirements, reviewSchema, verificationSchema, type Review, type Verification } from "./protocol.ts";
-import { skill } from "./skills.ts";
+import { skill, verificationSkill } from "./skills.ts";
 import { Store } from "./store.ts";
 import { recordAttempt } from "./work.ts";
 
@@ -34,8 +33,7 @@ export const executedChecks = (t: Task) =>
     : [];
 
 export const reviewInstructions = (filesOnly: boolean) =>
-  "Apply interrogate independently to the entire diff. Read only. Summarize intent from the issue and spec. " +
-  "Run the adversarial checks yourself in this session without arena, subagents or extra worktrees. " +
+  "Review the entire diff read-only in this session. Summarize intent from the issue and spec. " +
   "Include at least one executed counterexample in probes with steps, expected and actual. " +
   "Return failed for reproduced defects, with steps, expected and actual in findings. Record only missing evidence required for this review in gaps. If blocked without a confirmed defect, return incomplete. " +
   "Use risks for optional experiments, deployment limitations and out-of-scope concerns. executedChecks lists scheduler results for this head. Do not repeat the entire suite. Revisit any previousGaps relevant to the diff. " +
@@ -243,9 +241,6 @@ export const verify = Effect.fn("verify")(function* (p: Project, t: Task) {
       ),
     );
   }
-  const name = basename(dirname(p.verifySkill));
-  if (!name.startsWith("verify-") || basename(p.verifySkill) !== "SKILL.md")
-    return yield* problem("请指定仓库 verify-xxx/SKILL.md");
   const required = requirements(t.spec!);
   const agent = yield* sessionAgent(p, t, "verify");
   const filesOnly = fileToolsOnly(agent);
@@ -257,7 +252,7 @@ export const verify = Effect.fn("verify")(function* (p: Project, t: Task) {
     verifyInstructions(filesOnly),
     {
       spec: t.spec,
-      skill: yield* skill(t, name, p.verifySkill),
+      skill: yield* verificationSkill(t, p.verifySkill),
       requirements: required,
       ...(filesOnly ? diffPreview(yield* diff(t)) : {}),
       ...(filesOnly ? { executedChecks: executedChecks(t) } : {}),

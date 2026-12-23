@@ -43,6 +43,12 @@ for (const driver of ["pi", "opencode", "mixed"]) {
       writeFileSync(outside, "private session history");
       symlinkSync(outside, join(f.repo, "outside-link"));
       f.git("add", "outside-link");
+      if (mixed) {
+        // Declare the feature that requires maintenance before final verification.
+        writeFileSync(join(f.repo, "FEATURE_MAP.md"), "README · numbered items\n");
+        f.git("add", "FEATURE_MAP.md");
+        f.configure({ featureMap: "FEATURE_MAP.md" });
+      }
       enableVerify(f);
       const gitlab = mixed ? await offlineGitlab(t, f) : undefined;
       const skillPath = ".agents/skills/verify-readme/SKILL.md";
@@ -79,7 +85,7 @@ for (const driver of ["pi", "opencode", "mixed"]) {
           assert.equal(tools.includes("write"), writable);
           assert.equal(tools.includes("edit"), writable);
           assert.equal(tools.includes("ls"), (overrides[stage] ?? fallback).driver === "pi");
-          if (request.skill && stage !== "verify") {
+          if (["reframe", "sharpen", "review", "maintain"].includes(stage)) {
             const name =
               stage === "review"
                 ? "interrogate"
@@ -87,10 +93,9 @@ for (const driver of ["pi", "opencode", "mixed"]) {
                   ? "maintain-verification-skill"
                   : stage;
             assert.equal(request.skill.name, name);
-            assert.equal(
-              request.skill.content,
-              readFileSync(join(import.meta.dirname, "../../skills", name, "SKILL.md"), "utf8"),
-            );
+            assert.equal(request.skill.path, "bundled/" + name);
+            assert.ok(request.skill.content.trim());
+            assert.ok(request.outputSchema.required.length > 0);
             if (stage === "review")
               assert.equal(request.skill.references[0].name, "in-your-own-words");
           }
@@ -152,6 +157,7 @@ for (const driver of ["pi", "opencode", "mixed"]) {
           }
           if (stage === "maintain") {
             assert.deepEqual(request.features, ["README"]);
+            assert.match(request.featureMap, /README/);
             if (!previous) return respond(res, { path: skillPath }, "read");
             if (results.length === 1)
               return respond(res, { path: skillPath, content: newRule }, "write");
@@ -282,15 +288,15 @@ for (const driver of ["pi", "opencode", "mixed"]) {
         assert.deepEqual(errors, []);
         assert.equal(task.status, "ready", task.message);
         const review = Array(5).fill("review");
-        assert.deepEqual(calls, [
+        assert.deepEqual(calls.slice(0, -7), [
           "assess",
           ...(mixed ? ["reframe", "sharpen"] : []),
           ...Array(4).fill("implement"),
-          ...review,
-          ...(mixed ? ["maintain", "maintain", "maintain", ...review] : []),
-          "verify",
-          "verify",
+          ...(mixed ? [...review, "maintain", "maintain", "maintain"] : []),
         ]);
+        assert.deepEqual(calls.slice(-7).sort(), [...review, "verify", "verify"]);
+        assert.equal(task.review.head, task.head);
+        assert.equal(task.verification.head, task.head);
         assert.equal(task.tokens, 28 * calls.length);
         if (gitlab) {
           assert.equal(task.pull.number, 41);
@@ -302,7 +308,6 @@ for (const driver of ["pi", "opencode", "mixed"]) {
           assert.ok(!gitlab.mrs.get(41)!.description.includes("worker private summary"));
           assert.equal(tasks[1].status, "waiting");
           assert.equal(task.maintenance.candidate, task.head);
-          assert.equal(task.review.head, task.head);
           assert.equal(f.git("show", task.head + ":" + skillPath), newRule.trimEnd());
         }
         assert.equal(task.unknownUsage, 0);

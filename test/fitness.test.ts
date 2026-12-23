@@ -6,24 +6,56 @@ import { fileURLToPath } from "node:url";
 import { agentCommand, agentEnvironment, executionEnvironment } from "../src/harness.ts";
 import { green, review, verification, worker } from "./actors.ts";
 import { enableVerify, lab, ticket } from "./fixture.ts";
+import { ghFlow } from "./github-fixture.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
-test("fitness: constitution files exist, stay concise, and share one source of truth", () => {
-  const agentsPath = join(repoRoot, "AGENTS.md");
-  const claudePath = join(repoRoot, "CLAUDE.md");
-  assert.equal(existsSync(agentsPath), true, "missing root AGENTS.md constitution");
-  assert.equal(existsSync(claudePath), true, "missing root CLAUDE.md pointer");
+test("fitness: keep strict compiler checks enabled in the check and build targets", () => {
+  const read = (name: string) => JSON.parse(readFileSync(join(repoRoot, name), "utf8"));
+  const config = read("tsconfig.json");
+  const build = read("tsconfig.build.json");
+  assert.equal(build.extends, "./tsconfig.json");
+  for (const flag of [
+    "strict",
+    "noUncheckedIndexedAccess",
+    "noImplicitOverride",
+    "noImplicitReturns",
+    "noFallthroughCasesInSwitch",
+    "noUnusedLocals",
+    "noUnusedParameters",
+  ]) {
+    assert.equal(config.compilerOptions[flag], true, flag);
+    assert.equal(build.compilerOptions[flag] ?? config.compilerOptions[flag], true, flag);
+  }
+});
 
-  const agents = readFileSync(agentsPath, "utf8");
-  const lines = agents.split(/\r?\n/).length;
-  assert.ok(lines <= 160, `AGENTS.md grew too long (${lines} lines > 160); keep rules sharp`);
-  assert.match(agents, /最大化交付正确性/);
-  assert.match(agents, /最小化人类注意力打断/);
-  assert.match(agents, /最小化端到端延迟与 Token 消耗/);
+test("fitness: a sequence of local checks never polls the forge between stages", (t) => {
+  const f = ghFlow(t);
+  f.configure({
+    maxRepairs: 0,
+    checks: Array.from({ length: 6 }, (_, i) => ({
+      name: "check-" + i,
+      command: [process.execPath, "-e", i === 5 ? "process.exit(1)" : "process.exit(0)"],
+    })),
+  });
+  const [task] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(task.status, "manual", task.message);
+  assert.equal(task.checks.items.length, 6);
+  const queries = readFileSync(join(f.root, "queries"), "utf8").trim().split("\n");
+  assert.deepEqual(
+    queries.map((line) => JSON.parse(line).variables.number ?? "scan"),
+    ["scan", 7],
+  );
+  assert.equal(existsSync(join(f.root, "pr.json")), false);
+});
 
-  const claude = readFileSync(claudePath, "utf8");
-  assert.match(claude, /AGENTS\.md/);
+test("fitness: root guidance fits the measured minimal context budget", () => {
+  const root = readFileSync(join(repoRoot, "AGENTS.md"));
+  const { arms, selected } = JSON.parse(
+    readFileSync(join(repoRoot, "docs/benchmarks/instructions/results.json"), "utf8"),
+  );
+  assert.ok(root.toString().trim());
+  assert.ok(root.length <= arms[selected].rootBytes, `AGENTS.md uses ${root.length} bytes`);
 });
 
 test("fitness: security boundary — no host bash for file-tools-only drivers and secrets stripped from checks", () => {
@@ -77,6 +109,17 @@ test("fitness: human interruption & session budget — clear task reaches ready 
   const [task] = JSON.parse(f.cli("run", "--json"));
   assert.equal(task.status, "ready", task.message);
   assert.equal(task.proposal, undefined, "clear non-rule task must not pause for approval");
+  assert.equal(task.pull.state, "open");
+  assert.equal(task.pull.mergedAt, null);
+  assert.equal(f.git("--git-dir", f.remote, "rev-parse", "main"), task.base);
+  for (const report of [task.checks, task.review, task.verification]) {
+    assert.equal(report.status, "passed");
+    assert.deepEqual(
+      [report.base, report.head, report.version],
+      [task.base, task.head, task.version],
+    );
+  }
+  assert.equal(JSON.parse(f.cli("audit", "1", "--json")).ok, true);
 
   const stages = f.requests().map((r) => r.stage);
   assert.ok(
@@ -221,7 +264,7 @@ test("fitness: latency & token scaling — merging 1 of 3 disjoint PRs triggers 
   assert.equal(llmAfter, llmBefore, "disjoint base advance regressed into redundant LLM re-reviews");
 });
 
-test("fitness: anti-drift static guards — removed dead-weight modules stay deleted and advance loop avoids per-step fresh()", () => {
+test("fitness: retired orchestration entry points stay removed", () => {
   for (const forbidden of [
     "src/guardian.ts",
     "src/guardian-opencode.ts",
@@ -234,22 +277,7 @@ test("fitness: anti-drift static guards — removed dead-weight modules stay del
     );
   }
 
-  const engine = readFileSync(join(repoRoot, "src/engine.ts"), "utf8");
-  const loopMatch = /while \(t\.status === "queued" && !stop\.aborted\) \{([\s\S]*?)^\s*\}/m.exec(
-    engine,
-  );
-  assert.ok(loopMatch, "could not locate advance() main loop in src/engine.ts");
-  assert.equal(
-    /\bfresh\s*\(/.test(loopMatch[1]!),
-    false,
-    "advance() loop must not re-introduce per-step remote fresh() polling",
-  );
-
-  const verifySkill = readFileSync(join(repoRoot, "skills/verify-ronde/SKILL.md"), "utf8");
-  assert.equal(
-    /test:guardian/.test(verifySkill),
-    false,
-    "skills/verify-ronde/SKILL.md still references deleted test:guardian",
-  );
-  assert.match(verifySkill, /AGENTS\.md/);
+  const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+  assert.equal(pkg.scripts["test:guardian"], undefined);
+  assert.equal(pkg.bin.guardian, undefined);
 });

@@ -143,10 +143,11 @@ test("readiness requires evidence for original, acceptance and preservation from
     ["I0", "A1", "P1"],
   );
   const sessions = f.requests();
-  assert.equal(sessions.at(-1)!.skill.name, "verify-readme");
+  const acceptance = sessions.find((r) => r.stage === "verify")!;
+  assert.equal(acceptance.skill.name, "verify-readme");
   assert.equal(new Set(sessions.map((r) => r.pid)).size, 4);
-  assert.ok(!JSON.stringify(sessions.at(-1)).includes("Updated README"));
-  assert.ok(!JSON.stringify(sessions.at(-1)).includes("Checked original and diff"));
+  assert.ok(!JSON.stringify(acceptance).includes("Updated README"));
+  assert.ok(!JSON.stringify(acceptance).includes("Checked original and diff"));
   assert.equal(f.git("--git-dir", f.remote, "rev-parse", "main"), task.base);
 });
 
@@ -167,10 +168,7 @@ test("missing acceptance evidence pauses without a repair and retry only repeats
   const [task] = JSON.parse(f.cli("run", "--json"));
   assert.equal(task.status, "ready", task.message);
   assert.equal(task.pull.number, paused.pull.number);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"], "verify");
 });
 
 function externalCommit(f: ReturnType<typeof lab>, branch: string) {
@@ -213,10 +211,7 @@ test("a remote commit withdraws readiness and forces checks and independent repo
   assert.equal(task.head, head);
   assert.equal(task.review.head, head);
   assert.notEqual(task.checks.items[0].dir, first.checks.items[0].dir);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"], ["review", "verify"]);
 });
 
 test("A and C progress concurrently, B starts at the merged baseline, and C revalidates after the base change", (t) => {
@@ -382,6 +377,10 @@ test("a confirmed counterexample is repaired on the original PR with a new check
     ["assess", "implement", "review", "implement", "review", "verify"],
   );
   assert.equal(f.requests()[3]!.feedback.findings[0].expected, "two");
+  const [attempt] = f.requests()[3]!.attemptLedger;
+  assert.equal(attempt.stage, "review");
+  assert.match(attempt.errorExcerpt, /Count rows.*expected two, actual one/);
+  assert.match(attempt.diffStat, /README\.md/);
 });
 test("failed review without reproducible details is incomplete and never triggers a speculative edit", (t) => {
   const f = lab(t, [ticket(20)], { checks: green });
@@ -593,10 +592,7 @@ test("a label withdrawn while checking out prevents even the first planning requ
   const [again] = JSON.parse(f.cli("run", "--json"));
   assert.equal(again.status, "ready", again.message);
   assert.equal(again.worktree, paused.worktree);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"]);
 });
 
 test("dependencies added during checkout suspend planning, and removing the dependency releases the same task", (t) => {

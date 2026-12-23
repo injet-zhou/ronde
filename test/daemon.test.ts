@@ -1,12 +1,29 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { daemonPaths, sendDaemon, startDaemon, type DaemonCommand } from "../src/daemon.ts";
+import { acquireDaemonLock, daemonPaths, sendDaemon, startDaemon, type DaemonCommand } from "../src/daemon.ts";
 import { lab, ticket } from "./fixture.ts";
+
+test("only a confirmed dead daemon permits reclaiming its lock", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ronde-lock-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { lockPath, socketPath } = daemonPaths(dir);
+  const acquire = () => acquireDaemonLock(lockPath, socketPath);
+  for (const partial of ["", '{"pid":', "{}", '{"pid":0}']) {
+    writeFileSync(lockPath, partial);
+    assert.throws(acquire);
+    assert.equal(readFileSync(lockPath, "utf8"), partial);
+  }
+  writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, stamp: "dead" }));
+  const release = acquire();
+  assert.throws(acquire, /PID/);
+  release();
+  assert.equal(existsSync(lockPath), false);
+});
 
 function invokeAsync(f: ReturnType<typeof lab>, ...args: string[]) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {

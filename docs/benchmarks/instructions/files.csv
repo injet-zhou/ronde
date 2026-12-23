@@ -1,0 +1,41 @@
+file,bytes,remaining_bytes,role,action,code_groups,check_groups,judgment_groups,opened_at_startup,opened_during_turn,returned_by_read_command,returned_as_search_hit
+.agents/skills/correct/SKILL.md,2478,0,contributor skill,remove,0,2,4,A1 A2 A3,A1 A2,A1 A2,
+.agents/skills/interrogate/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+.agents/skills/interrogate/SKILL.md,2938,0,contributor skill,remove,0,2,4,A1 A2 A3,A1,A1,
+.agents/skills/maintain-verification-skill/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+.agents/skills/maintain-verification-skill/SKILL.md,5604,0,contributor skill,remove,0,5,5,A1 A2 A3,A1,A1,
+.agents/skills/reflect/SKILL.md,1396,0,contributor skill,remove,0,0,2,A1 A2 A3,A1,A1,
+.agents/skills/sharpen/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+.agents/skills/sharpen/SKILL.md,1311,0,contributor skill,remove,0,2,2,A1 A2 A3,A1,A1,
+AGENTS.md,4838,157,root,C,1,17,7,A1 A2 A3 B1 B2 B3 C1 C2 C3,A1 A2 A3 B1 B2 B3 C1 C2 C3,C1 C2 C3,
+CLAUDE.md,169,0,root,remove,1,0,0,,A1 A2 A3,,
+README.md,33937,29740,operator,retain operator use,11,8,4,,A1 A2 A3,,
+agent_orchestrator.md,4854,0,specification,remove,2,9,1,,A1 A2 A3,,
+assets/ui/fonts/NOTICE,459,459,notice,unchanged,0,0,0,n/a,n/a,n/a,n/a
+docs/FEATURE_MAP.md,20992,0,specification,remove,2,33,1,,A1 A2 A3 B1 B2 B3,,
+docs/agent-protocol.md,32182,0,specification,remove,10,10,0,,A1 A2 A3,,
+docs/architecture.md,32788,0,specification,remove,5,13,0,,A1 A2 A3,,A1 A2 A3
+docs/benchmarks/coordinator.json,43285,43285,data,unchanged,0,0,0,n/a,n/a,n/a,n/a
+docs/benchmarks/coordinator.md,18254,18097,historical,retain measurements,2,2,3,,A1 A2 A3,,
+docs/benchmarks/coordinator.svg,9656,9656,data,unchanged,0,0,0,n/a,n/a,n/a,n/a
+docs/benchmarks/reader.json,8616,8616,data,unchanged,0,0,0,n/a,n/a,n/a,n/a
+docs/coordinator.md,10103,9828,operator,retain operator use,4,2,1,,A1 A2 A3,,
+docs/operations.md,72779,73148,operator,retain operator use,10,16,4,,A1 A2 A3,,
+docs/proposals/coordinator-agent.md,9846,0,specification,remove,2,2,5,,A1 A2 A3,,
+docs/task-refact.md,15362,0,specification,remove,3,16,7,,A1 A2 A3,,
+docs/validation.md,30622,25596,historical,retain measurements,3,0,6,,A1 A2 A3,,
+examples/inbox/skills/verify-inbox/SKILL.md,435,0,fixture,generate command data in demo,0,1,0,,A1 A2 A3,,
+scripts/licenses/saxes-LICENSE,3011,3011,notice,unchanged,0,0,0,n/a,n/a,n/a,n/a
+skills/README.md,800,0,runtime skill or source,replace with stage contracts,3,0,1,,A1 A2 A3,,
+skills/in-your-own-words/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+skills/in-your-own-words/SKILL.md,315,0,runtime skill or source,replace with stage contracts,0,0,1,,A1 A2 A3,,
+skills/interrogate/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+skills/interrogate/SKILL.md,2314,0,runtime skill or source,replace with stage contracts,0,2,4,,A1 A2 A3,,
+skills/maintain-verification-skill/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+skills/maintain-verification-skill/SKILL.md,4922,0,runtime skill or source,replace with stage contracts,0,4,4,,A1 A2 A3,,
+skills/reframe/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+skills/reframe/SKILL.md,1330,0,runtime skill or source,replace with stage contracts,0,0,2,,A1 A2 A3,,
+skills/sharpen/LICENSE,1067,0,notice,consolidated in skills/LICENSE,0,0,0,n/a,n/a,n/a,n/a
+skills/sharpen/SKILL.md,816,0,runtime skill or source,replace with stage contracts,0,1,1,,A1 A2 A3,,
+skills/verify-ronde/SKILL.md,3502,0,self-verification,remove,0,10,0,,A1 A2 A3 B1 B2 B3,,
+test/integration/ablation/seed/.agents/skills/verify-slots/SKILL.md,467,0,fixture,pin original Git blob,0,1,0,,,,

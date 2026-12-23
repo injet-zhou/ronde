@@ -718,10 +718,7 @@ test("a recreated checkout at the same path and commit withdraws readiness until
   assert.notEqual(ready.checkoutId, first.checkoutId);
   assert.notEqual(ready.checks.items[0].dir, first.checks.items[0].dir);
   assert.notEqual(ready.verification.dir, first.verification.dir);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"], ["review", "verify"]);
 });
 
 test("lowering the repair budget before restart prevents a queued but unstarted repair", (t) => {

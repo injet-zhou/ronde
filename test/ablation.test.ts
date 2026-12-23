@@ -6,6 +6,36 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { checkCommand, regressionTests } from "./integration/ablation/check.ts";
 
+test("instruction ablation has three independent scores per arm and applies the registered margin", () => {
+  const file = join(import.meta.dirname, "../docs/benchmarks/instructions/results.json");
+  const { scores, arms, selected } = JSON.parse(readFileSync(file, "utf8"));
+  const candidates = new Set<number>();
+  const sessions = new Set<string>();
+  for (const arm of ["A", "B", "C"]) {
+    const totals = [];
+    for (const block of [1, 2, 3]) {
+      const row = scores.find((s: { id: string }) => s.id === arm + block);
+      const points = [...Object.values<number>(row.probes), row.regression, row.implementation];
+      assert.equal(points.length, 10);
+      assert.ok(points.every((p) => p === 0 || p === 1));
+      assert.equal(
+        row.score,
+        points.reduce((a, b) => a + b),
+      );
+      totals.push(row.score);
+      candidates.add(row.candidate);
+      sessions.add(row.events);
+    }
+    assert.equal(arms[arm].median, totals.sort((a, b) => a - b)[1]);
+  }
+  assert.equal(scores.length, 9);
+  assert.equal(sessions.size, 9);
+  assert.deepEqual([...candidates].sort(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const { A, B, C } = arms;
+  const keepFull = A.median >= Math.max(B.median, C.median) + 2;
+  assert.equal(selected, keepFull ? "A" : B.median >= C.median + 2 ? "B" : "C");
+});
+
 test("published ablation summary and chart reproduce from matching uninterrupted pairs", () => {
   const fixture = join(import.meta.dirname, "integration/ablation");
   const data = join(import.meta.dirname, "../docs/benchmarks/coordinator");

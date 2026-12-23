@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
-import { cpSync, existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
 import type { Task, TaskView } from "../../src/model.ts";
@@ -50,7 +50,7 @@ export async function projectWorkflow(t: TestContext, f: ReturnType<typeof lab>)
     "assets",
     "docs",
     "README.md",
-    "agent_orchestrator.md",
+    "AGENTS.md",
     ".gitignore",
     ".prettierrc.json",
     "package.json",
@@ -59,6 +59,9 @@ export async function projectWorkflow(t: TestContext, f: ReturnType<typeof lab>)
     "tsconfig.build.json",
   ];
   for (const path of paths) cpSync(join(root, path), join(f.repo, path), { recursive: true });
+  mkdirSync(join(f.repo, "skills/verify-ronde"), { recursive: true });
+  writeFileSync(join(f.repo, skill), cli + " --help --json\n" + cli + " --version\n");
+  writeFileSync(join(f.repo, featureMap), "CLI-01 · --help / --version\n");
   f.git("add", "--all");
   f.git("commit", "-qm", "Import the Ronde project fixture");
   f.git("push", "-q", "origin", "main");
@@ -276,7 +279,7 @@ export function assertProjectResult(
   calls: string[],
   interrupted?: string,
 ) {
-  assert.deepEqual(calls, [
+  assert.deepEqual(calls.slice(0, -4), [
     "assess",
     "assess",
     "implement",
@@ -285,11 +288,10 @@ export function assertProjectResult(
     "review",
     "maintain",
     "maintain",
-    "review",
-    "review",
-    "verify",
-    "verify",
   ]);
+  assert.deepEqual(calls.slice(-4).sort(), ["review", "review", "verify", "verify"]);
+  assert.equal(task.review?.head, task.head);
+  assert.equal(task.verification?.head, task.head);
   assert.equal(task.repairs, 0);
   assert.equal(task.maintenance?.candidate, task.head);
   assert.equal(task.checks?.head, task.head);

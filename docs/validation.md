@@ -1,4 +1,4 @@
-# Ronde 0.1 本地验证记录
+# Ronde 0.1 历史测量记录
 
 测试在 Linux 上使用 Node.js 24.17.0、Git 2.47.3、GitHub CLI 2.96.0 和 Codex CLI 0.179.0。每套演练都有自己的 Git 仓库、SQLite 文件、工作目录和执行日志。测试用的合并由模拟仓库所有者执行。
 
@@ -8,12 +8,6 @@
 - 联合演练调用已安装的 `gh` 和 `codex`。GitHub API 由私有 Unix 套接字上的本地服务模拟，Responses API 由本机回环服务模拟。两者使用隔离配置与测试身份。Codex 执行的仓库命令、检查与 Git 操作是真实的。测试未向 GitHub 提交内容，也未访问在线模型。
 - 这些演练验证了编排、CLI 协议和恢复逻辑。实际仓库的权限、GitHub 规则、CI 触发条件、模型判断和费用仍需结合具体项目确认。模拟数据中的 Token 和人工耗时只用于核对统计，不能推断实际节省的时间。
 - 长测和性能对照在冻结的源码副本中执行。下表的版本标识是 `src`、`assets` 和 `skills` 内容清单的 SHA-256 前 12 位。发布包另有完整的 SHA-256 校验文件。
-
-在源码目录执行以下命令，可以复算当前版本标识。
-
-```sh
-find src assets skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
-```
 
 ## 协调与独立改进
 
@@ -27,14 +21,6 @@ find src assets skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum |
 | `test:global-forges -- --package`、`test:operator`                                                  | 同号任务在两个模拟托管服务上分别完成，离线命令可在项目外执行                                         |
 | `test:watch -- 3 1 report 3 --installed`、`test:handoff -- 2 1`                                     | 安装版三进程完成三轮、12 次本地模拟合并。两轮交接共 18 个会话，覆盖在途实现、授权和验收环境缺口      |
 
-- `npm run check` 包含 `test/coordinator.test.ts`。临时 Git 仓库覆盖逐项授权、观察与试点、晚到暂停、强制终止、双进程接续、退避、结果不明的创建请求、定向复测与完整门槛、审批、循环、坏证据、离线审计和计量。
-- `npm run test:crash -- --coordinator` 在一条任务上连续注入 23 次 SIGKILL。只在第一轮显式指定 Issue，随后沿用原授权。检查同一份 PR、两次人工决定、协调动作唯一性、回执、用量、审计及 SQLite 完整性。本次得到 10 个唯一协调派发，6 次恢复完成复核。重启次数与自动恢复次数分开统计。
-- `test/ablation.test.ts` 核对公开的配对统计和图表，验证新旧实现对比需要完整的测试回执。进程中断或非零退出不能单独证明回归。
-- `npm run test:coordinator-ui -- --all` 检查全局与仓库入口、证据跳转、键盘操作、带修订的暂停、九种宽度及桌面和窄屏的 axe 检查。
-- `npm run test:guardian` 在 Linux 上使用 Bubblewrap，验证派发不可用、单名额、普通修复失败、独立接手、停用、超时、篡改、重启、失败上限和回退。默认使用本地测试程序。
-- 显式联网测试只使用 `opencode-go/deepseek-v4.1-flash`。`node test/integration/coordinator-model.ts --live` 完成一次隔离诊断并选择只读核对，报告 2,736 Token。`RONDE_TEST_OPENCODE="$(command -v opencode)" node test/integration/guardian-model.ts --live` 在复制的 `src/repair-strategy.ts` 中人为破坏交替缺陷判断。一次实测用时 48.17 秒，修复和独立审查共 7,248 Token。生成用例在旧代码失败，修复版通过复现、用例和该单模块夹具的全部检查，补丁回退成功。此演练没有发布或替换服务。
-- `node test/integration/coordinator-model.ts --live-report` 在独立 README 夹具里注入一次含未转义引号的无效审查报告。首轮保持草稿，下一次普通调度在相同提交上调用指定模型独立审查，动作回执耗时 10.725 秒、8,042 Token，随后的离线审计通过。此演练单列，不计入消融数据。
-- [提案](proposals/coordinator-agent.md)附带历史摘要。测试据此构造 frontend #17 的不同失败项、medvoice #22 的重复反例以及 medvoice #23 的四文件冲突。未获得原始的 240 个事件和 80 份回执，因此不能据此测量历史故障的实际节时。
 - [同 Issue、同模型消融](benchmarks/coordinator.md)提供独立的交付计时、原始数字和限制。
 
 ## 全局工作台与 Worker MCP
@@ -70,8 +56,6 @@ find src assets skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum |
 | `npm run release`                        | 编译、打包，使用空缓存安装并验证随包插件、Skill、演示与取证。构建后用 `npm run test:harness -- --package` 和 `npm run test:gitlab -- --package --tls --browser` 复测安装版。                                                                                                                    |
 
 另在两个独立的临时仓库中使用已登录的 Pi 和 OpenCode，在线模型均为 `opencode-go/deepseek-v4.1-flash`。任务只要求修改示例 README 并保留旧内容，验收使用文件证据。两次均到达 `ready`，`audit` 通过，未发现用量缺口。该试跑只覆盖这类小任务，常规回归无需在线模型。
-
-随包的五份通用 Skill 与许可证逐个核对 Git blob，来源为 [pstack-forked 固定提交](../skills/README.md)。工作流还会检查各阶段收到的 Skill 内容和仓库基线覆盖规则。
 
 ## 并发和恢复演练
 
@@ -124,8 +108,6 @@ find src assets skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum |
 
 真实 `gh` 配合模拟 GitHub 的长测在模拟 PR #42 再次就绪时停止，保留同一份 SQLite 和 Git 记录跨中断恢复。累积记录到 66 次撤标暂停和 8 次模拟接口中断，检查了 30 个本地证据文件。未计为完整的 180 轮，也未把这个仍在等待合并的 PR 计入已交付数量。
 
-详细场景及短时复跑方式见[架构与验收](architecture.md)。
-
 ## 大队列性能对照
 
 5,000 个带处理标签的 Issue 因循环、缺失引用或前置 PR 尚未合入而等待，队尾另有 12 个独立 Issue。每次都先同步再处理，最后再运行一次核对无重复分派。每一版测量 5 次，交替运行。下表取处理队列这一步各指标的中位数，峰值内存指控制进程的最大驻留集，不含子进程。
@@ -141,20 +123,6 @@ find src assets skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum |
 单轮使用 `npm run test:backlog -- 5000 12`。轮询使用 `npm run test:backlog -- 5000 12 --watch`，队尾全部就绪后让进程平稳退出。轮询时每 100 毫秒及退出时抽样检查新报告。在同一测试负载下，观察到的报告数量中位数从 10 份降为 4 份，累计文件大小从约 215 MB 降至 86 MB。两次采样之间生成后又被替换的文件可能未计入。
 
 以上数字来自本机测试，受并行工作量、仓库内容和文件系统影响。单轮模式和轮询模式的刷新次数不同，请在同一模式内比较。
-
-## 本机工作台的验证方法
-
-以下命令从源码目录运行。浏览器用例需要当前 Playwright 版本对应的 Chromium、Firefox 和 WebKit，并允许测试进程监听本机回环端口。省略 `--all` 可只用 Chromium。
-
-| 命令                                   | 核对内容                                                                                                                                                       |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`                        | 类型检查、构建和常规回归，包括服务访问限制、任务状态变化和晚到的执行结果。                                                                                     |
-| `npm run test:ui -- --all`             | 在隔离仓库启动服务，检查决策、审批、版本、日志、依赖、复盘、跨标签页冲突与移动端返回。三个浏览器均执行主要操作路径，另有专项测试检查服务切换、图表和失败恢复。 |
-| `npm run test:workspace -- 5000 --all` | 创建 5,000 个任务，核对首屏、滚动、连续搜索、选中状态和连线。检查未变化的队列响应为空，概览与复盘分批展示。                                                    |
-| `npm run test:browser -- --all`        | 单独核对静态报告与浏览器交互。                                                                                                                                 |
-| `npm run release`                      | 在发布目录生成离线包和校验文件，再用空缓存安装，验证已安装的 CLI 与工作台。                                                                                    |
-
-这些用例在本机创建临时 Git 仓库和受控执行器。网页操作走实际的 HTTP 接口和编排逻辑。测试中的合并由独立的本地仓库脚本执行。工作台没有直接合并操作。
 
 ## 浏览器中的队列操作
 

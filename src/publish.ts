@@ -1,5 +1,5 @@
 import { pullLabel } from "./hosting.ts";
-import { ciVerdict, sameCiEvidence, unavailableChecks } from "./ci.ts";
+import { ciPassed, ciVerdict, sameCiEvidence, unavailableChecks } from "./ci.ts";
 import { audit } from "./evidence.ts";
 import { Effect, Result } from "effect";
 import { checkGap, type Project } from "./config.ts";
@@ -23,6 +23,7 @@ import { fresh, liveContext } from "./sync.ts";
 import { blockers, dependencies } from "./dependencies.ts";
 import { withdraw } from "./withdraw.ts";
 import { Store } from "./store.ts";
+import { recordAttempt } from "./work.ts";
 
 import { pullBody, sameEvidence } from "./report.ts";
 
@@ -122,34 +123,33 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
 });
 
 // Apply remote results only after checking the PR and base they belong to.
-function evaluateChecks(p: Project, t: Task, outcome: Result.Result<readonly CiItem[], Problem>) {
+const evaluateChecks = Effect.fn("gate.evaluateChecks")(function* (
+  p: Project,
+  t: Task,
+  outcome: Result.Result<readonly CiItem[], Problem>,
+) {
   if (Result.isFailure(outcome)) {
     if (autonomous(p) && outcome.failure.fault === "read") {
       delete t.ci;
-      throw outcome.failure;
+      return yield* outcome.failure;
     }
     return unavailableChecks(t, outcome.failure);
   }
   const items = outcome.success;
-  t.ci = { ...binding(t), items };
-  const { status, summary } = ciVerdict(items, t.pull);
+  t.ci = { ...(yield* attempt(() => binding(t))), items };
+  const verdict = ciVerdict(items, t.pull);
+  const { status, summary } = verdict;
   if (status === "passed") return undefined;
-  if (status === "incomplete") throw problem(summary);
+  if (status === "incomplete") return yield* problem(summary);
   if (status === "failed") {
-    const failedNames = items.filter((i) => i.bucket === "fail").map((i) => i.name);
-    (t.attempts ??= []).push({
-      repair: t.repairs,
-      at: new Date().toISOString(),
-      base: t.base ?? "",
-      head: t.head ?? "",
+    const { failedNames } = verdict;
+    yield* recordAttempt(t, {
       stage: "ci",
-      signature: failedNames.join(",").slice(0, 16) || "ci-fail",
+      signatureSource: JSON.stringify(failedNames),
       summary,
-      diffStat: "",
-      errorExcerpt: summary.slice(0, 1500),
-      passedChecks: items.filter((i) => i.bucket === "pass").map((i) => i.name),
+      errorExcerpt: summary,
+      passedChecks: items.filter(ciPassed).map((i) => i.name),
     });
-    if (t.attempts.length > 10) t.attempts = t.attempts.slice(-10);
     failed(p, t, {
       stage: "ci",
       summary,
@@ -160,7 +160,7 @@ function evaluateChecks(p: Project, t: Task, outcome: Result.Result<readonly CiI
   t.status = "pending";
   t.message = summary;
   return summary;
-}
+});
 
 export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   const db = yield* Store;
@@ -194,7 +194,7 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   const pr = t.pull;
   if ((!pr.draft && !preservedRebind(t)) || pr.head !== t.head)
     return yield* problem("待发布的草稿已变化");
-  const blocked = yield* attempt(() => evaluateChecks(p, t, items));
+  const blocked = yield* evaluateChecks(p, t, items);
   if (blocked) return yield* attempt(() => db.save(t, blocked));
   yield* audit(t);
   if (t.status === "incomplete") return yield* problem(t.message);
@@ -252,7 +252,7 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
       yield* checkGrant();
       const changed =
         Result.isSuccess(latest) && !sameCiEvidence(t.ci?.items, latest.success, t.pull);
-      const blocked = yield* attempt(() => evaluateChecks(p, t, latest));
+      const blocked = yield* evaluateChecks(p, t, latest);
       if (blocked || !changed) return { confirmed, blocked };
       const refreshed = yield* attempt(() => pullBody(t, confirmed.body, true));
       if (sameEvidence(n, refreshed, confirmed.body)) return { confirmed, blocked };

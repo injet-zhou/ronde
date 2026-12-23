@@ -133,12 +133,21 @@ export function daemonPaths(dataDir: string): DaemonPaths {
 
 function readLock(lockPath: string): { pid: number; stamp: string } | undefined {
   try {
-    const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown; stamp?: unknown };
-    return typeof parsed.pid === "number" && parsed.pid > 0
-      ? { pid: parsed.pid, stamp: typeof parsed.stamp === "string" ? parsed.stamp : "" }
-      : undefined;
-  } catch {
-    return undefined;
+    const { pid, stamp } = JSON.parse(readFileSync(lockPath, "utf8"));
+    if (!Number.isSafeInteger(pid) || pid < 1 || pid > 0x7fffffff || typeof stamp !== "string")
+      throw problem("无法核对 Daemon 单写入锁 " + lockPath);
+    return { pid, stamp };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+}
+
+function unlinkIfPresent(path: string) {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }
 
@@ -160,32 +169,17 @@ export function acquireDaemonLock(lockPath: string, socketPath: string) {
         closeSync(fd);
       }
       return () => {
-        try {
-          if (readLock(lockPath)?.pid === process.pid) unlinkSync(lockPath);
-        } catch {
-          /* already removed */
-        }
+        if (readLock(lockPath)?.pid === process.pid) unlinkIfPresent(lockPath);
       };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EEXIST") throw error;
       const existing = readLock(lockPath);
-      if (existing && alive(existing.pid, existing.stamp)) {
+      if (!existing) continue;
+      if (alive(existing.pid, existing.stamp)) {
         throw problem("已有运行中的 Ronde Daemon（PID " + existing.pid + "）");
       }
-      // Recover a stale lock left behind by a crashed process.
-      try {
-        unlinkSync(lockPath);
-      } catch {
-        /* raced another starter */
-      }
-      if (process.platform !== "win32" && existsSync(socketPath)) {
-        try {
-          unlinkSync(socketPath);
-        } catch {
-          /* already cleaned */
-        }
-      }
+      unlinkIfPresent(lockPath);
     }
   }
   throw problem("无法获取 Daemon 单写入锁 " + lockPath);
@@ -214,13 +208,6 @@ export async function startDaemon(
   const releaseLock = acquireDaemonLock(paths.lockPath, paths.socketPath);
   const startedAt = new Date().toISOString();
   let heartbeatAt = startedAt;
-  if (process.platform !== "win32" && existsSync(paths.socketPath)) {
-    try {
-      unlinkSync(paths.socketPath);
-    } catch {
-      /* ignore stale socket race */
-    }
-  }
   const server: Server = createServer((socket: Socket) => {
     let buffer = "";
     socket.setEncoding("utf8");
@@ -282,6 +269,7 @@ export async function startDaemon(
   });
 
   await new Promise<void>((resolve, reject) => {
+    if (process.platform !== "win32") unlinkIfPresent(paths.socketPath);
     server.once("error", reject);
     server.listen(paths.socketPath, () => {
       server.removeListener("error", reject);
@@ -302,14 +290,11 @@ export async function startDaemon(
       if (closed) return;
       closed = true;
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      if (process.platform !== "win32" && existsSync(paths.socketPath)) {
-        try {
-          unlinkSync(paths.socketPath);
-        } catch {
-          /* ignore */
-        }
+      try {
+        if (process.platform !== "win32") unlinkIfPresent(paths.socketPath);
+      } finally {
+        releaseLock();
       }
-      releaseLock();
     },
   };
 }

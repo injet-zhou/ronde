@@ -1,4 +1,4 @@
-import type { CiItem, Pull, Task, Verdict } from "./model.ts";
+import type { CiItem, Pull, Task } from "./model.ts";
 import type { Problem } from "./errors.ts";
 
 // A failed read has no verdict. Withhold prior CI success while retaining
@@ -104,14 +104,14 @@ export function sameCiEvidence(
 export function ciVerdict(
   items: readonly CiItem[],
   pr?: Pull,
-): {
-  status: Verdict | "pending";
-  summary: string;
-} {
+):
+  | { status: "failed"; summary: string; failedNames: string[] }
+  | { status: "pending" | "passed" | "incomplete"; summary: string } {
   const broken = items.filter((i) => i.bucket === "fail" && i.state === "FAILURE");
   if (broken.length)
     return {
       status: "failed",
+      failedNames: broken.map((i) => i.name),
       summary: broken
         .map((i) => [i.name, i.state, i.description, ciUrl(i.link, pr)].filter(Boolean).join(" "))
         .join("\n"),

@@ -1,12 +1,12 @@
 import { protectedPaths } from "./maintenance.ts";
 import { repairInput } from "./coordination.ts";
 import { isDeepStrictEqual } from "node:util";
-import { readText } from "./files.ts";
+import { digestText, readText } from "./files.ts";
 import { mismatch, seal, sealReport } from "./evidence.ts";
 import { Effect } from "effect";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { digestText } from "./files.ts";
+import { StringDecoder } from "node:string_decoder";
 import { ask, sessionAgent } from "./agent.ts";
 import { checkGap, type Project } from "./config.ts";
 import { attempt, problem } from "./errors.ts";
@@ -20,6 +20,7 @@ import {
   failed,
   invalidate,
   type Task,
+  type AttemptRecord,
   type CheckItem,
 } from "./model.ts";
 import { codexWorkerSchema, workerSchema } from "./protocol.ts";
@@ -74,7 +75,7 @@ const prepareFiles = Effect.fn("work.prepareFiles")(function* (
 export const recordAttempt = Effect.fn("attempt.record")(function* (
   t: Task,
   entry: {
-    stage: "check" | "review" | "verify" | "ci";
+    stage: AttemptRecord["stage"];
     summary: string;
     errorExcerpt: string;
     signatureSource: string;
@@ -96,6 +97,7 @@ export const recordAttempt = Effect.fn("attempt.record")(function* (
         )
       : "";
   const signature = digestText(entry.stage + ":" + entry.signatureSource).slice(0, 16);
+  const error = Buffer.from(entry.errorExcerpt);
   const next = [
     ...(t.attempts ?? []),
     {
@@ -108,7 +110,9 @@ export const recordAttempt = Effect.fn("attempt.record")(function* (
       summary: entry.summary,
       diffStat: diffStat.trim().slice(0, 800),
       keyHunk: keyHunk || undefined,
-      errorExcerpt: entry.errorExcerpt.slice(0, 1500),
+      errorExcerpt: excerpt(error.length, 1500, (start, length) =>
+        error.subarray(start, start + length),
+      ),
       passedChecks: entry.passedChecks ?? [],
       strategy: t.feedback?.strategy,
       checkpointHead: entry.checkpointHead,
@@ -270,39 +274,60 @@ export const implement = Effect.fn("implement")(function* (p: Project, t: Task, 
   );
 });
 
+// Buffer.write stops before a partial code point, including when decoding bad input
+// expanded a single byte into a three-byte replacement character.
+function fit(text: string, bytes: number) {
+  if (bytes <= 0) return "";
+  if (Buffer.byteLength(text) <= bytes) return text;
+  const out = Buffer.alloc(bytes);
+  return out.toString("utf8", 0, out.write(text));
+}
+
+function excerpt(size: number, budget: number, read: (start: number, length: number) => Buffer) {
+  if (!size || budget <= 0) return "";
+  if (size <= budget) return fit(read(0, size).toString("utf8").trim(), budget);
+  const prefix = (bytes: Buffer) => new StringDecoder("utf8").write(bytes).trim();
+  if (budget < 16) return fit(prefix(read(0, budget)), budget);
+
+  const separator = "\n…\n";
+  const available = budget - Buffer.byteLength(separator);
+  const headLength = Math.floor(available * 0.45);
+  const tailLength = Math.floor(available * 0.35);
+  const scan = read(0, Math.min(size, Math.max(headLength, 512 * 1024)));
+  const head = fit(prefix(scan.subarray(0, headLength)), headLength);
+  const end = read(size - tailLength, tailLength);
+  let start = 0;
+  while (start < end.length && (end[start]! & 0xc0) === 0x80) start++;
+  const tail = fit(end.toString("utf8", start).trim(), tailLength);
+
+  const marker = "\n--- 失败项 ---\n";
+  const remaining = available - Buffer.byteLength(head + marker + tail);
+  const failures = new Set<string>();
+  if (remaining > 0) {
+    for (const line of prefix(scan).split(/\r?\n/)) {
+      if (
+        !/^\s*(?:not ok\s+|✖|×|--- FAIL:|FAILED\s+|AssertionError|Error:)/i.test(line) &&
+        !/error TS\d+/i.test(line)
+      )
+        continue;
+      // Keep at least half the failure budget for cases outside the visible windows.
+      if (Buffer.byteLength(line) * 2 > remaining && (head.includes(line) || tail.includes(line)))
+        continue;
+      failures.add(line);
+      if (failures.size === 12) break;
+    }
+  }
+  const cases = fit([...failures].join("\n"), remaining);
+  return head + (cases ? marker + cases : "") + separator + tail;
+}
+
 export function structuredExcerpt(path: string, maxBytes = 4096) {
   const fd = openSync(path, "r");
   try {
-    const size = fstatSync(fd).size;
-    if (size === 0) return "";
-    if (size <= maxBytes) {
-      const buf = Buffer.alloc(size);
-      const n = readSync(fd, buf, 0, size, 0);
-      return buf.subarray(0, n).toString("utf8").trim();
-    }
-    // Read head + tail window so the first error and final summary are never dropped.
-    const headLen = Math.min(size, Math.floor(maxBytes * 0.45));
-    const tailLen = Math.min(size - headLen, Math.floor(maxBytes * 0.35));
-    const headBuf = Buffer.alloc(headLen);
-    const tailBuf = Buffer.alloc(tailLen);
-    const hn = readSync(fd, headBuf, 0, headLen, 0);
-    const tn = readSync(fd, tailBuf, 0, tailLen, size - tailLen);
-    const headText = headBuf.subarray(0, hn).toString("utf8").trim();
-    const tailText = tailBuf.subarray(0, tn).toString("utf8").trim();
-    // Scan full log (up to 512 KiB) for explicit failure lines to list failed cases concisely.
-    const scanLen = Math.min(size, 512 * 1024);
-    const scanBuf = Buffer.alloc(scanLen);
-    const sn = readSync(fd, scanBuf, 0, scanLen, 0);
-    const lines = scanBuf.subarray(0, sn).toString("utf8").split(/\r?\n/);
-    const failed = lines
-      .filter((l) => /^\s*(?:not ok\s+|✖|×|--- FAIL:|FAILED\s+|AssertionError|Error:|.*error TS\d+)/i.test(l))
-      .slice(0, 12);
-    const caseBudget = Math.max(0, maxBytes - Buffer.byteLength(headText) - Buffer.byteLength(tailText) - 48);
-    const casesText = failed.length && caseBudget > 0 ? failed.join("\n").slice(0, caseBudget) : "";
-    return [headText, casesText ? "--- 失败项 ---\n" + casesText : "", "…", tailText]
-      .filter(Boolean)
-      .join("\n")
-      .slice(0, maxBytes);
+    return excerpt(fstatSync(fd).size, maxBytes, (start, length) => {
+      const buf = Buffer.alloc(length);
+      return buf.subarray(0, readSync(fd, buf, 0, length, start));
+    });
   } finally {
     closeSync(fd);
   }

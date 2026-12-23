@@ -50,10 +50,7 @@ test("restart after GitHub creates a PR but before SQLite sees its number reuses
   assert.equal(resumed.status, "ready", resumed.message);
   assert.equal(resumed.pull.number, 42);
   assert.equal(readFileSync(join(f.root, "created"), "utf8"), "1");
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"]);
 });
 
 test("pending required checks keep the PR in draft and poll without repeating acceptance", (t) => {
@@ -311,6 +308,15 @@ test("three failing required checks use two repairs on one PR and a successful m
   assert.equal(stopped.pull.draft, true);
   const workers = f.requests().filter((r) => r.stage === "implement");
   assert.equal(workers.length, 3);
+  for (const repair of workers.slice(1)) {
+    const ledger = repair.attemptLedger;
+    assert.equal(ledger.length, repair.repair);
+    const last = ledger.at(-1);
+    assert.equal(last.stage, "ci");
+    assert.match(last.errorExcerpt, /integration failed/);
+    assert.match(last.diffStat, /README\.md/);
+    assert.match(last.keyHunk, /item 7/);
+  }
   assert.deepEqual(
     workers.map((r) => r.repair),
     [0, 1, 2],
@@ -660,10 +666,7 @@ test("label removal during draft creation pauses before spending a review sessio
   assert.equal(ready.status, "ready", ready.message);
   assert.equal(ready.pull.number, 42);
   assert.equal(readFileSync(join(f.root, "created"), "utf8"), "1");
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", ["review", "verify"]);
 });
 
 test("a merged prerequisite shortens GitHub discovery without masking a still-open chain", (t) => {

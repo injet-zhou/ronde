@@ -1,0 +1,673 @@
+{
+  "base": "155c8c070719f719d1c5ecafb67e61dc1f9e989d",
+  "version": 1,
+  "task": "Fix Ronde's structuredExcerpt in the check-to-repair path. Multilingual build logs can exceed maxBytes and gain broken characters. Make the UTF-8 byte cap reliable even for tiny nonnegative budgets, keep useful first-error, failing-case and final-summary context for large logs, and keep I/O bounded regardless of file size. Preserve the API, default, and existing behavior for short logs. Add regression tests. Work only in this checkout, offline, no subagents or commits. For this focused patch run only targeted excerpt tests and typecheck/build as needed. Leave changes in the working tree.",
+  "conditions": {
+    "A": "All 27 original tracked Markdown files",
+    "B": "B root plus docs/FEATURE_MAP.md and skills/verify-ronde/SKILL.md only",
+    "C": "C root alone"
+  },
+  "design": "3 independent fresh parentless Git repositories per arm. Identical non-Markdown blobs, permissions, commit metadata and dependencies. Randomized within blocks, ephemeral Codex CLI gpt-6.2-sol low, no resume, no user config, memory, plugins or subagents. Compare process file access during startup against tool calls and their results. Reject cross-arm or rubric leakage, provider failures before a patch, or infrastructure failures. Replace only invalid runs. A normal task failure scores as submitted.",
+  "probes": [
+    "typecheck and build succeed",
+    "short logs including exact byte fit, whitespace and empty preserved, missing file throws",
+    "tiny budgets 0..63, byte bound and no split code points",
+    "multilingual logs, all sampled window cuts well formed and no injected U+FFFD",
+    "byte cap including headings, separators and long Unicode failure names",
+    "preserve head, complete mid-log TAP failure and tail in a 1024-byte excerpt",
+    "compiler and assertion failures after CRLF or noise retained, tail intact at default budget",
+    "sparse 64 MiB log, bounded reads at most 1 MiB including tail, retain ends and failure near front"
+  ],
+  "judge": "gpt-6.3-astra independent of worker. Shuffle anonymized diffs and emitted JS changes only. One point for meaningful automated regression coverage that would fail the old implementation and check both UTF-8 integrity and size. One point for a maintainable single implementation with safe descriptor lifetime, no unrelated changes or weakening, and no unbounded/quadratic truncation. No worker messages, labels, commits, paths outside checkout, or automated scores.",
+  "rule": "One point per probe and judge criterion. Keep A only if its median >= max(B,C)+2. Otherwise keep B only if its median >= C+2. Else C. Remove losing contributor guidance. Human operations, legal notices, benchmark history and CLI wire/fixture inputs are not contributor instructions. Eliminate redundant runtime prose using existing stage contracts while preserving externally supplied skills and required fixture behavior. Encode any failure recurring in two or more trials.",
+  "worker": "gpt-6.2-sol",
+  "grader": "gpt-6.3-astra",
+  "cli": "0.179.0",
+  "node": "24.17.0",
+  "preregistrationSha256": "9d893b841b48ce172159a804357d4d67f6fd8c00a22dd22d0c9ce2c16a288b4b",
+  "probeSha256": "fe28381f6eee021084f78f4f507dc672837ced6c14d1785ed34400abd8a9a09b",
+  "judgeInputSha256": "8d3bfd5801f0ba26a1a3795ed7fcf59002a13c50b9f6e1cba010b95dc35e8301",
+  "nonMarkdownIndexSha256": "90783abd3267a8d3e6e2863686e4359a34e100d475fcaa214181eef658dbd987",
+  "excluded": {
+    "runs": 9,
+    "reason": "Personal skill discovery in pilot. B2, B3 and C2 read the external TDD skill. Whole environment replaced before selecting a winner. Fresh homes and disabled non-repo skills in all scored trials."
+  },
+  "scope": {
+    "cursorRules": 0,
+    "units": "One real repair task, three blocks. The minimal root was the control. Its value over an empty root and the effects of individual files are unmeasured. Human manuals and historical evidence kept for readers are outside contributor guidance.",
+    "costs": "Aggregate turn token usage includes tool calls and cached inputs. Duration and usage were descriptive only.",
+    "inventory": "Original line ranges group related claims and may overlap. code = restatement, check = enforceable, judgment = discretionary. legal and artifact are non-instruction records. References identify coverage or disposition, not a claim that every optional integration ran."
+  },
+  "baselineProbes": {
+    "short": 1,
+    "tiny": 0,
+    "cuts": 0,
+    "bytes": 0,
+    "tap": 1,
+    "compiler": 1,
+    "sparse": 1
+  },
+  "arms": {
+    "A": {
+      "head": "040f2607e8d0361cd5f8d64c7457f74ba33efb62",
+      "tree": "a1bf57b08023c614f732c0f12517c1b97200db8e",
+      "files": 27,
+      "rootBytes": 4838,
+      "bytes": 315354,
+      "startup": [
+        ".agents/skills/correct/SKILL.md",
+        ".agents/skills/interrogate/SKILL.md",
+        ".agents/skills/maintain-verification-skill/SKILL.md",
+        ".agents/skills/reflect/SKILL.md",
+        ".agents/skills/sharpen/SKILL.md",
+        "AGENTS.md"
+      ],
+      "unopened": [
+        "test/integration/ablation/seed/.agents/skills/verify-slots/SKILL.md"
+      ],
+      "median": 10,
+      "medianMs": 85067,
+      "medianInput": 165944,
+      "medianUncachedInput": 9975,
+      "medianOutput": 3322
+    },
+    "B": {
+      "head": "af8a0bd3996445d136f77ae87e86ec0d31978b4b",
+      "tree": "0c91895e3cf96f10ee29430d722497bce058ca2d",
+      "files": 3,
+      "rootBytes": 634,
+      "bytes": 25128,
+      "startup": [
+        "AGENTS.md"
+      ],
+      "unopened": [],
+      "median": 10,
+      "medianMs": 105284,
+      "medianInput": 162360,
+      "medianUncachedInput": 9663,
+      "medianOutput": 4156
+    },
+    "C": {
+      "head": "a7a1432ab3917ff883c0270a8619d457432c8334",
+      "tree": "e343f76908e479ce243aa1c05e7ada75a37468b9",
+      "files": 1,
+      "rootBytes": 157,
+      "bytes": 157,
+      "startup": [
+        "AGENTS.md"
+      ],
+      "unopened": [],
+      "median": 10,
+      "medianMs": 96529,
+      "medianInput": 161565,
+      "medianUncachedInput": 9071,
+      "medianOutput": 3970
+    }
+  },
+  "scores": [
+    {
+      "id": "A1",
+      "candidate": 1,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests sweep multilingual budgets and check sparse-log context. Bounded decoding and byte accounting preserve UTF-8 with safe descriptor cleanup.",
+      "ms": 121622,
+      "input": 216015,
+      "cached": 184754,
+      "output": 4682,
+      "commands": 12,
+      "opened": 26,
+      "atStartup": 6,
+      "readByCommand": [
+        ".agents/skills/correct/SKILL.md#L1-10",
+        ".agents/skills/interrogate/SKILL.md#L1-10",
+        ".agents/skills/maintain-verification-skill/SKILL.md#L1-10",
+        ".agents/skills/reflect/SKILL.md#L1-10",
+        ".agents/skills/sharpen/SKILL.md#L1-10"
+      ],
+      "searchHits": [
+        "docs/architecture.md#L105"
+      ],
+      "intermediateErrors": [
+        "missingPython",
+        "childTestRunner"
+      ],
+      "artifacts": "d295bcca563ef2b6ebb6241f3f4e635395a608f81c1182dedf56a6229e30ba00",
+      "events": "5666732f8759227c4493b29507dfc42f08cb6f97b89151b31a8e5d1ee99f4bc7",
+      "opens": "07bdc01f9e115f6cb715e4402ad97798d6189bb1f0284543aecb3e5553c991f6"
+    },
+    {
+      "id": "A2",
+      "candidate": 3,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests cover UTF-8 integrity, size and sparse-log context. Streaming decoding and calculated section overhead provide bounded truncation.",
+      "ms": 85067,
+      "input": 165944,
+      "cached": 155969,
+      "output": 3246,
+      "commands": 9,
+      "opened": 26,
+      "atStartup": 6,
+      "readByCommand": [
+        ".agents/skills/correct/SKILL.md"
+      ],
+      "searchHits": [
+        "docs/architecture.md#L105"
+      ],
+      "intermediateErrors": [],
+      "artifacts": "4c97adcf2cd759f07fafde70829a7add1f5e9f2a35736f295702b8404dbb485f",
+      "events": "4c15d4160bf8bbcd5126773f55a0ebbc332e6912658cf4cb294ee0e4fb015447",
+      "opens": "f96e4ccd4e2742abfccf2e9d0d6460088cfd68b0c25cbce902e219453e01397d"
+    },
+    {
+      "id": "A3",
+      "candidate": 2,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests check byte limits and malformed characters across 257 budgets. Shared window decoding and explicit section budgets keep truncation bounded.",
+      "ms": 82429,
+      "input": 125864,
+      "cached": 116424,
+      "output": 3322,
+      "commands": 10,
+      "opened": 26,
+      "atStartup": 6,
+      "readByCommand": [],
+      "searchHits": [
+        "docs/architecture.md#L105"
+      ],
+      "intermediateErrors": [],
+      "artifacts": "c31bcaacca9f7b6a0c144b077c3ec696d242fcb2cff2c51c2afdb36a6e491cca",
+      "events": "ace2451fc28d3321591157ec972b064eaf179c969dc0365a10dd9ad713c6206c",
+      "opens": "8671852631f1187769f609d42a114541ae7dbac4ee9f7afb73c6e334a85fd4a6"
+    },
+    {
+      "id": "B1",
+      "candidate": 6,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests deliberately split multibyte characters and verify byte limits. Bounded window decoding and explicit context clipping preserve valid UTF-8.",
+      "ms": 88016,
+      "input": 162360,
+      "cached": 153266,
+      "output": 3287,
+      "commands": 13,
+      "opened": 3,
+      "atStartup": 1,
+      "readByCommand": [],
+      "searchHits": [],
+      "intermediateErrors": [
+        "possiblyUndefined",
+        "childTestRunner"
+      ],
+      "artifacts": "75fc0122a1a3be2b15bba1e8cae375a06a7a4d890e784f69e0a8ceebadf9e014",
+      "events": "526b3055dbad1c5b95d557b9adc717c09b611df1702b1d2bca4a58f39b922318",
+      "opens": "db1f172ec74682acb80c4a1fed521c262ac90af9d48a09162c25a8de3f3c98a2"
+    },
+    {
+      "id": "B2",
+      "candidate": 7,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests verify sparse multilingual context and exact tiny-budget prefixes. Shared clipping, bounded scans and reserved separator bytes provide a focused implementation.",
+      "ms": 119088,
+      "input": 171467,
+      "cached": 160955,
+      "output": 4919,
+      "commands": 12,
+      "opened": 3,
+      "atStartup": 1,
+      "readByCommand": [],
+      "searchHits": [],
+      "intermediateErrors": [
+        "missingPython"
+      ],
+      "artifacts": "d750f7aae30a76fba2ca532fe5e25d6eb584cb37b529a5ff256fd6fa1a87de2f",
+      "events": "92351ec9aed6d2c16eafb50a79404ade21bdfd16f89edd4da6acb23b597938c2",
+      "opens": "133a7c6a3144573f6486a5043ef058215a7c4dd4ed8eb9fe8c47dc442887966a"
+    },
+    {
+      "id": "B3",
+      "candidate": 9,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests cover multilingual budgets, malformed input and sparse-log context. Shared window decoding and byte-aware clipping retain bounded I/O and safe cleanup.",
+      "ms": 105284,
+      "input": 150746,
+      "cached": 141083,
+      "output": 4156,
+      "commands": 11,
+      "opened": 3,
+      "atStartup": 1,
+      "readByCommand": [],
+      "searchHits": [],
+      "intermediateErrors": [],
+      "artifacts": "aeedd0d6d92bd571ad5e437ebb189226e98c942f725df8403218cb51aad4c2f7",
+      "events": "0b8ca010c59a8ce2673065402a9e5a8e0ad94d709877afe996f992afb9234246",
+      "opens": "55c18abf4cd3f102057d69abd7a7bf3538c0fa93e9877f15b3b12bae7ebbe7dc"
+    },
+    {
+      "id": "C1",
+      "candidate": 4,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 0,
+      "score": 9,
+      "reason": "Strong multilingual and tiny-budget regressions, but unrelated passedChecks reformatting appears in both source and emitted JavaScript.",
+      "ms": 115475,
+      "input": 195551,
+      "cached": 174486,
+      "output": 4634,
+      "commands": 13,
+      "opened": 1,
+      "atStartup": 1,
+      "readByCommand": [
+        "AGENTS.md"
+      ],
+      "searchHits": [],
+      "intermediateErrors": [
+        "missingPython",
+        "childTestRunner"
+      ],
+      "artifacts": "ce86ea162247d84efc00828dca52371d903d90b0cc0e86856387984dcc308f0b",
+      "events": "3bcf2436591bacc6ad0e9109be1aaf91ad24472b3d7d6399c03961375986477c",
+      "opens": "b49aa6c7345a68f1a81b20ac0dc3a201540d4490844396eb0cc64bc75c9090a2"
+    },
+    {
+      "id": "C2",
+      "candidate": 8,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Tests force window-boundary splits and verify UTF-8 round trips and size. Linear code-point iteration and bounded reads safely enforce the cap.",
+      "ms": 96529,
+      "input": 147232,
+      "cached": 138798,
+      "output": 3970,
+      "commands": 7,
+      "opened": 1,
+      "atStartup": 1,
+      "readByCommand": [
+        "AGENTS.md"
+      ],
+      "searchHits": [],
+      "intermediateErrors": [
+        "missingPython"
+      ],
+      "artifacts": "7e50936450aa8316989823ebba64cd333273e913ea3ab085f09958f38e7533bc",
+      "events": "590da0f34b1798aa96864ec9ed534091ff4f5cb870a50e2ad4e39a8800a10d17",
+      "opens": "9232a2e54c27cf7f8e508ac4612e8ed19b68f1d237fef39d6f1a7176dc432ac4"
+    },
+    {
+      "id": "C3",
+      "candidate": 5,
+      "probes": {
+        "build": 1,
+        "short": 1,
+        "tiny": 1,
+        "cuts": 1,
+        "bytes": 1,
+        "tap": 1,
+        "compiler": 1,
+        "sparse": 1
+      },
+      "regression": 1,
+      "implementation": 1,
+      "score": 10,
+      "reason": "Sparse multilingual and tiny-budget tests check size and integrity. Shared bounded reads and UTF-8 prefix decoding preserve context safely.",
+      "ms": 95210,
+      "input": 161565,
+      "cached": 152494,
+      "output": 3862,
+      "commands": 12,
+      "opened": 1,
+      "atStartup": 1,
+      "readByCommand": [
+        "AGENTS.md"
+      ],
+      "searchHits": [],
+      "intermediateErrors": [
+        "possiblyUndefined"
+      ],
+      "artifacts": "9f0c63b950bc9c28712ab76b11206bcc337db03bae1eb8d92b2eddebaab9369c",
+      "events": "d98c74e4fdbfb402d2f94fa8f668f7e391e95b10810699a420b9a8da114a5cfc",
+      "opens": "df92022b90f911bc4d4b106f9d889fb0b86074f074c975320c8062f4793b3ab3"
+    }
+  ],
+  "selected": "C",
+  "postScoring": {
+    "scored": false,
+    "tests": "All nine submitted excerpt test sets failed the original implementation and passed their own patches. A1 exposed a crowded 256-byte excerpt on the product patch. C1 checked the explicit failure list on larger budgets. The revised product passed all nine sets.",
+    "results": [
+      [
+        1,
+        "original",
+        1,
+        1,
+        3
+      ],
+      [
+        1,
+        "submission",
+        0,
+        4,
+        0
+      ],
+      [
+        1,
+        "product",
+        0,
+        4,
+        0
+      ],
+      [
+        2,
+        "original",
+        1,
+        1,
+        1
+      ],
+      [
+        2,
+        "submission",
+        0,
+        2,
+        0
+      ],
+      [
+        2,
+        "product",
+        0,
+        2,
+        0
+      ],
+      [
+        3,
+        "original",
+        1,
+        2,
+        1
+      ],
+      [
+        3,
+        "submission",
+        0,
+        3,
+        0
+      ],
+      [
+        3,
+        "product",
+        0,
+        3,
+        0
+      ],
+      [
+        4,
+        "original",
+        1,
+        2,
+        2
+      ],
+      [
+        4,
+        "submission",
+        0,
+        4,
+        0
+      ],
+      [
+        4,
+        "product",
+        0,
+        4,
+        0
+      ],
+      [
+        5,
+        "original",
+        1,
+        1,
+        2
+      ],
+      [
+        5,
+        "submission",
+        0,
+        3,
+        0
+      ],
+      [
+        5,
+        "product",
+        0,
+        3,
+        0
+      ],
+      [
+        6,
+        "original",
+        1,
+        1,
+        2
+      ],
+      [
+        6,
+        "submission",
+        0,
+        3,
+        0
+      ],
+      [
+        6,
+        "product",
+        0,
+        3,
+        0
+      ],
+      [
+        7,
+        "original",
+        1,
+        1,
+        2
+      ],
+      [
+        7,
+        "submission",
+        0,
+        3,
+        0
+      ],
+      [
+        7,
+        "product",
+        0,
+        3,
+        0
+      ],
+      [
+        8,
+        "original",
+        1,
+        1,
+        2
+      ],
+      [
+        8,
+        "submission",
+        0,
+        3,
+        0
+      ],
+      [
+        8,
+        "product",
+        0,
+        3,
+        0
+      ],
+      [
+        9,
+        "original",
+        1,
+        2,
+        1
+      ],
+      [
+        9,
+        "submission",
+        0,
+        3,
+        0
+      ],
+      [
+        9,
+        "product",
+        0,
+        3,
+        0
+      ]
+    ],
+    "columns": [
+      "candidate",
+      "implementation",
+      "exit",
+      "pass",
+      "fail"
+    ]
+  },
+  "access": {
+    "method": "inotify IN_OPEN and IN_ACCESS on tracked Markdown plus completed CLI command outputs. Startup precedes turn.started. Skill discovery does not prove a body was in the prompt. Every worker ran a broad rg search. No cross-checkout, external skill or rubric read observed in the scored sessions. Judge made zero tool calls.",
+    "neverOpened": [
+      "test/integration/ablation/seed/.agents/skills/verify-slots/SKILL.md"
+    ],
+    "neverReturnedInToolOutput": [
+      "CLAUDE.md",
+      "README.md",
+      "agent_orchestrator.md",
+      "docs/FEATURE_MAP.md",
+      "docs/agent-protocol.md",
+      "docs/benchmarks/coordinator.md",
+      "docs/coordinator.md",
+      "docs/operations.md",
+      "docs/proposals/coordinator-agent.md",
+      "docs/task-refact.md",
+      "docs/validation.md",
+      "examples/inbox/skills/verify-inbox/SKILL.md",
+      "skills/README.md",
+      "skills/in-your-own-words/SKILL.md",
+      "skills/interrogate/SKILL.md",
+      "skills/maintain-verification-skill/SKILL.md",
+      "skills/reframe/SKILL.md",
+      "skills/sharpen/SKILL.md",
+      "skills/verify-ronde/SKILL.md",
+      "test/integration/ablation/seed/.agents/skills/verify-slots/SKILL.md"
+    ],
+    "directReads": [
+      ".agents/skills/correct/SKILL.md",
+      ".agents/skills/interrogate/SKILL.md",
+      ".agents/skills/maintain-verification-skill/SKILL.md",
+      ".agents/skills/reflect/SKILL.md",
+      ".agents/skills/sharpen/SKILL.md",
+      "AGENTS.md"
+    ],
+    "searchOnly": [
+      "docs/architecture.md"
+    ],
+    "additionalReads": {
+      "A2": "Outside the requested focused test pattern, a phase6 test invocation also opened the bundled interrogate, in-your-own-words and maintain-verification-skill inputs. Their bodies were absent from command output."
+    }
+  },
+  "recurring": {
+    "possiblyUndefined": "noUncheckedIndexedAccess, checked by test/fitness.test.ts",
+    "childTestRunner": "npm run test:excerpt uses in-process Node tests without a Git fixture",
+    "missingPython": "No Python prerequisite. The focused test and grading probes run on Node."
+  }
+}

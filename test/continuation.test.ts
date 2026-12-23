@@ -189,10 +189,7 @@ test("a blocked implementation keeps its rule request and rejects changes before
   f.cli("retry", "23");
   const [done] = JSON.parse(f.cli("run", "--json"));
   assert.equal(done.status, "ready", done.message);
-  assert.deepEqual(
-    f.requests().map((r) => r.stage),
-    ["assess", "implement", "implement", "maintain", "review", "verify"],
-  );
+  f.assertStages("assess", "implement", "implement", "maintain", ["review", "verify"]);
   assert.equal(f.git("show", done.head + ":README.md"), "initial\nwork");
   f.cli("audit", "23");
   writeFileSync(report, "{}");

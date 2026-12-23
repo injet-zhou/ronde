@@ -2,8 +2,6 @@
 
 协调器按仓库启用，持续执行按 Issue 授权。它把阻塞、恢复动作及复核证据放在一条时间线上。工作台的「协调中心」和 `ronde coordinator` 读取同一套记录。[实测对照](benchmarks/coordinator.md)记录了使用同一模型交付同一 Issue 的时间。
 
-> v2 说明：已移除独立的自愈监护子系统（`guardian`）与空壳 LLM 诊断器（`coordinator-agent`）。证据完整性核对改为确定性本地摘要校验（无额外模型调用），保留退避重试、定向复测、冲突建议与硬预算控制。
-
 ## 从一个 Issue 开始
 
 新仓库可在 `ronde init` 后加 `--coordinator pilot`。已有仓库请在当前使用的配置中加入 `"coordinator": {"mode": "pilot"}`。普通克隆的默认配置在 `.git/ronde/config.json`。更改生效前先停止旧的常驻调度，启动时核对工作台显示的仓库、模式、检查和执行器。
