@@ -9,7 +9,7 @@ import { changesSince } from "./changes.ts";
 import { birth, signalGroup } from "./pids.ts";
 import { checksum, digest, writeJson } from "./files.ts";
 import type { AgentSnapshot } from "./execution.ts";
-import type { McpServer } from "./mcp-policy.ts";
+import type { ToolServer } from "./tool-bridge.ts";
 import type { SessionPolicy } from "./mcp-session.ts";
 import { createCodexSession, ProfileMismatch, settings } from "./driver-settings.ts";
 import { wrapWithSandbox, type SandboxMode } from "./sandbox.ts";
@@ -127,7 +127,7 @@ try {
     // Only a digest and tool identifiers belong in job.json. The controller
     // passes the validated definitions privately at the start handshake.
     const { servers, secrets } = JSON.parse(readFileSync(0, "utf8")) as {
-      servers: McpServer[];
+      servers: ToolServer[];
       secrets: Record<string, string>;
     };
     if (

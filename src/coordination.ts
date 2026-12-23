@@ -2,7 +2,7 @@ import type { Project } from "./config.ts";
 import type { Problem } from "./errors.ts";
 import { repairStrategy } from "./repair-strategy.ts";
 import { digest } from "./files.ts";
-import { current, type Task } from "./model.ts";
+import { current, deriveTaskState, type Task } from "./model.ts";
 
 export type Fault = "unknown" | NonNullable<Problem["fault"]>;
 export type Incident =
@@ -49,14 +49,7 @@ export type Coordination = {
   binding: ReturnType<typeof decisionBinding>;
   decision: Decision;
   status:
-    | "observed"
-    | "waiting"
-    | "scheduled"
-    | "running"
-    | "verified"
-    | "failed"
-    | "handoff"
-    | "stale";
+    "observed" | "waiting" | "scheduled" | "running" | "verified" | "failed" | "handoff" | "stale";
   nextAt?: string;
   clearedAt?: string;
   probe?: "missing" | "mismatch" | "consistent";
@@ -162,13 +155,16 @@ export function decisionBinding(p: Project, t: Task) {
 export function incident(t: Task, fault?: Fault): Incident | undefined {
   if (t.integrityFault || fault === "integrity") return "integrity";
   if (t.intent?.mode === "paused" || t.intent?.mode === "terminated") return "stopped";
-  if (t.status === "decision") return t.proposal?.approval ? "approval" : "product";
-  if (t.status === "waiting") return "dependency";
-  if (t.status === "paused") return "hold";
-  if (t.status === "incomplete") return fault ?? "unknown";
-  if (t.feedback && !t.pending && (t.phase === "implement" || t.status === "manual"))
-    return "defect";
-  if (t.status === "manual") return "hold";
+  const state = t.state ?? deriveTaskState(t);
+  if (state.kind === "WaitingDecision") return state.pendingApproval ? "approval" : "product";
+  if (state.kind === "WaitingDependency") return "dependency";
+  if (state.kind === "Blocked") {
+    if (state.kindCode === "paused") return "hold";
+    if (state.kindCode === "incomplete") return fault ?? "unknown";
+    if (t.feedback && !t.pending && state.kindCode === "manual") return "defect";
+    return "hold";
+  }
+  if (state.kind === "Implementing" && state.feedback && !t.pending) return "defect";
   return undefined;
 }
 

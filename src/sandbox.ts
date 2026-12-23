@@ -15,7 +15,8 @@ const BWRAP = "/usr/bin/bwrap";
 let cachedProbe: SandboxProbe | undefined;
 
 export function probeSandbox(mode: SandboxMode = "auto"): SandboxProbe {
-  if (mode === "off") return { level: "env-only", reason: "配置显式关闭了 OS 沙箱 (sandbox: \"off\")" };
+  if (mode === "off")
+    return { level: "env-only", reason: '配置显式关闭了 OS 沙箱 (sandbox: "off")' };
   if (process.platform !== "linux") {
     const info: SandboxProbe = {
       level: "env-only",
@@ -35,7 +36,10 @@ export function probeSandbox(mode: SandboxMode = "auto"): SandboxProbe {
       );
       cachedProbe =
         check.status === 0
-          ? { level: "bwrap", reason: "Linux Bubblewrap (独立网络命名空间 / 仅 Worktree 可写 / .git 只读)" }
+          ? {
+              level: "bwrap",
+              reason: "Linux Bubblewrap (独立网络命名空间 / 仅 Worktree 可写 / .git 只读)",
+            }
           : {
               level: "env-only",
               reason: "Bubblewrap 用户命名空间不可用，降级为环境变量隔离",
@@ -46,7 +50,9 @@ export function probeSandbox(mode: SandboxMode = "auto"): SandboxProbe {
   return cachedProbe;
 }
 
-export function resolveGitDirs(worktree: string): { gitFileOrDir: string; commonDir?: string } | undefined {
+export function resolveGitDirs(
+  worktree: string,
+): { gitFileOrDir: string; commonDir?: string } | undefined {
   const dotGit = join(worktree, ".git");
   if (!existsSync(dotGit)) return undefined;
   const stat = lstatSync(dotGit);
@@ -89,7 +95,9 @@ export function bwrapCommand(command: readonly string[], options: BwrapOptions):
   const args: string[] = [
     BWRAP,
     "--die-with-parent",
-    ...(options.network ? ["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"] : ["--unshare-all"]),
+    ...(options.network
+      ? ["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"]
+      : ["--unshare-all"]),
     "--new-session",
     "--clearenv",
     "--setenv",
@@ -116,7 +124,10 @@ export function bwrapCommand(command: readonly string[], options: BwrapOptions):
     if (existsSync(sys)) args.push("--ro-bind", sys, sys);
   }
   args.push("--ro-bind", runtime, "/opt/node");
-  args.push("--setenv", "PATH", "/opt/node/bin:/usr/bin:/bin");
+  // Node installations frequently live outside /usr (e.g. nvm/fnm). Keep the
+  // real path readable so absolute interpreters configured in checks work.
+  if (runtime !== "/opt/node" && runtime !== "/usr") args.push("--ro-bind", runtime, runtime);
+  args.push("--setenv", "PATH", "/opt/node/bin:" + runtime + "/bin:/usr/bin:/bin");
 
   for (const [k, v] of Object.entries(options.env ?? {})) {
     args.push("--setenv", k, v);

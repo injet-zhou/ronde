@@ -16,6 +16,7 @@ import { StepControl, StepRegistry } from "./step-control.ts";
 import { DispatchControl, WorkerPool } from "./worker-pool.ts";
 import { executionChange, previewAgents, setExecution } from "./execution.ts";
 import { authorize, mcpRequest, setGrant } from "./mcp-policy.ts";
+import { daemonAvailable, sendDaemon, type DaemonCommand } from "./daemon.ts";
 
 // This is an operator API, not a command line. No command strings,
 // executables, file names, remote names or project paths from the browser.
@@ -133,6 +134,82 @@ function perform(p: Project, a: typeof actions.Type) {
         note: a.note,
         regression: a.regression,
       });
+  }
+}
+
+function daemonCommand(a: typeof actions.Type): DaemonCommand {
+  const revision = String(a.revision);
+  const added = "added" in a && a.added !== undefined ? minutes(a.added) : undefined;
+  switch (a.action) {
+    case "pause":
+      return { kind: "pause", issue: a.id, revision };
+    case "agent":
+      return { kind: "agent", issue: a.id, change: a.execution, revision };
+    case "mcp":
+      return { kind: "mcp", issue: a.id, request: a.mcp, revision };
+    case "choose":
+      return {
+        kind: "choose",
+        issue: a.id,
+        index: a.index,
+        version: String(a.version),
+        addedMinutes: added,
+        revision,
+      };
+    case "answer":
+      return {
+        kind: "answer",
+        issue: a.id,
+        answers: [...a.answers],
+        version: String(a.version),
+        ...(a.question !== undefined ? { question: String(a.question) } : {}),
+        addedMinutes: added,
+        revision,
+      };
+    case "revise":
+      return {
+        kind: "revise",
+        issue: a.id,
+        reason: a.reason,
+        version: String(a.version),
+        addedMinutes: added,
+        revision,
+      };
+    case "depend":
+      return {
+        kind: "depend",
+        issue: a.id,
+        on: a.on,
+        remove: a.remove,
+        version: String(a.version),
+        addedMinutes: added,
+        revision,
+      };
+    case "approve":
+    case "reject":
+      return {
+        kind: a.action,
+        issue: a.id,
+        token: a.token,
+        ...(a.action === "reject" ? { reason: a.reason } : {}),
+        addedMinutes: added,
+        revision,
+      };
+    case "retry":
+      return { kind: "retry", issue: a.id, addedMinutes: added, revision };
+    case "record":
+      return {
+        kind: "record",
+        issue: a.id,
+        options: {
+          revision,
+          minutes: a.minutes,
+          baseline: a.baseline,
+          regression: a.regression,
+          note: a.note,
+        },
+        addedMinutes: added,
+      };
   }
 }
 
@@ -254,6 +331,16 @@ export function controller(p: Project, slots = new WorkerPool(p.maxWorkers)) {
         throw problem("当前无法调整这个依赖，请先核对任务状态。");
       writing.add(a.id);
       try {
+        const command = daemonCommand(a);
+        const response = await sendDaemon(
+          p.data,
+          { op: "command", command },
+          command.kind === "sync" || command.kind === "run" ? 0 : 30_000,
+        );
+        if (response) {
+          if (!response.ok) throw problem(response.error);
+          return { ok: true };
+        }
         const exit = await Effect.runPromiseExit(perform(p, a).pipe(provide()));
         if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
         return { ok: true };
@@ -285,6 +372,29 @@ export function controller(p: Project, slots = new WorkerPool(p.maxWorkers)) {
         issue: start?.id,
         started: new Date().toISOString(),
       };
+      if (
+        a.action !== "watch" &&
+        a.action !== "doctor" &&
+        daemonAvailable(p.data) &&
+        running.size === 0
+      ) {
+        const command: DaemonCommand =
+          a.action === "sync"
+            ? { kind: "sync", start }
+            : { kind: "run", planOnly: a.action === "plan", start };
+        if (start) issues.add(start.id);
+        running.set(active.id, { job: active, stop: new AbortController() });
+        void sendDaemon(p.data, { op: "command", command }, 0).then((response) => {
+          if (!response) active.error = "本地 Daemon 未响应";
+          else if (!response.ok) active.error = safe(response.error).slice(0, 1600);
+          active.finished = new Date().toISOString();
+          running.delete(active.id);
+          if (start) issues.delete(start.id);
+          recent.unshift(active);
+          if (recent.length > 10) recent.pop();
+        });
+        return active;
+      }
       const stop = new AbortController();
       const { signal } = stop;
       const action =

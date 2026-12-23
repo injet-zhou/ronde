@@ -22,7 +22,7 @@ import { writeBrief, reportWriter } from "./reader.ts";
 import { Store } from "./store.ts";
 import { serveUi, validatePort } from "./ui.ts";
 import { register, registryPath } from "./repositories.ts";
-import { sendDaemon } from "./daemon.ts";
+import { sendDaemon, type DaemonCommand } from "./daemon.ts";
 import { globalRun } from "./global.ts";
 import { WorkerPool } from "./worker-pool.ts";
 import { authorize, mcpText, parseMcp } from "./mcp-policy.ts";
@@ -197,6 +197,31 @@ const main = Effect.gen(function* () {
     return JSON.stringify(response);
   }
   if (values.global) {
+    if ((command === "run" || command === "sync") && !values.watch) {
+      const response = yield* Effect.promise(() =>
+        sendDaemon(
+          dirname(registryPath(values.registry)),
+          {
+            op: "command",
+            command: {
+              kind: "global",
+              action: command === "sync" ? "sync" : values.plan ? "plan" : "run",
+              planOnly: !!values.plan,
+              json: !!values.json,
+              report: !!values.report,
+              active: !!values.active,
+            },
+          },
+          0,
+        ),
+      );
+      if (response) {
+        if (!response.ok) return yield* problem(response.error);
+        return "result" in response && typeof response.result === "string"
+          ? response.result
+          : undefined;
+      }
+    }
     return yield* globalRun(registryPath(values.registry), command, values, stop.signal);
   }
   if (command === "init") {
@@ -252,6 +277,136 @@ const main = Effect.gen(function* () {
             ),
           ].join("\n"),
         );
+  }
+  if (command !== "demo" && !(command === "run" && values.watch)) {
+    const routed = yield* attempt(() => {
+      const start = values.issue
+        ? {
+            id: Number(values.issue),
+            create: values.new,
+            execution: executionOption(values),
+            revision: values.revision ? Number(values.revision) : undefined,
+            mcp: values.mcp === undefined ? undefined : authorize(project, parseMcp(values.mcp)),
+          }
+        : undefined;
+      let payload: DaemonCommand | undefined;
+      switch (command) {
+        case "pause":
+          payload = { kind: "pause", issue: id, revision: values.revision };
+          break;
+        case "sync":
+          payload = { kind: "sync", start };
+          break;
+        case "run":
+          payload = { kind: "run", planOnly: !!values.plan, start };
+          break;
+        case "retry":
+          payload = { kind: "retry", issue: id, addedMinutes, revision: values.revision };
+          break;
+        case "agent": {
+          const change = executionOption(values);
+          if (!change) return undefined;
+          payload = { kind: "agent", issue: id, change, revision: values.revision };
+          break;
+        }
+        case "mcp":
+          payload = { kind: "mcp", issue: id, value, revision: values.revision };
+          break;
+        case "depend":
+          payload = {
+            kind: "depend",
+            issue: id,
+            on: Number(value),
+            remove: !!values.remove,
+            version: values.version,
+            addedMinutes,
+            revision: values.revision,
+          };
+          break;
+        case "approve":
+        case "reject":
+          payload = {
+            kind: command,
+            issue: id,
+            token: value,
+            reason: command === "reject" ? values.reason : undefined,
+            addedMinutes,
+            revision: values.revision,
+          };
+          break;
+        case "choose":
+          payload = {
+            kind: "choose",
+            issue: id,
+            index: Number(value),
+            version: values.version,
+            addedMinutes,
+            revision: values.revision,
+          };
+          break;
+        case "revise":
+          payload = {
+            kind: "revise",
+            issue: id,
+            reason: value,
+            version: values.version,
+            addedMinutes,
+            revision: values.revision,
+          };
+          break;
+        case "answer":
+          payload = {
+            kind: "answer",
+            issue: id,
+            answers: inputs,
+            version: values.version,
+            question: values.question,
+            addedMinutes,
+            revision: values.revision,
+          };
+          break;
+        case "record":
+          payload = {
+            kind: "record",
+            issue: id,
+            options: {
+              revision: values.revision,
+              minutes: values.minutes,
+              baseline: values.baseline,
+              regression: values.regression,
+              note: values.note,
+            },
+            addedMinutes,
+          };
+          break;
+        default:
+          return undefined;
+      }
+      return payload;
+    });
+    if (routed) {
+      const response = yield* Effect.promise(() =>
+        sendDaemon(
+          project.data,
+          { op: "command", command: routed },
+          routed.kind === "run" || routed.kind === "sync" ? 0 : 30_000,
+        ),
+      );
+      if (response) {
+        if (!response.ok) return yield* problem(response.error);
+        if (routed.kind === "agent" && "result" in response && response.result) {
+          const t = response.result as Task;
+          return json
+            ? JSON.stringify(t, null, 2)
+            : safe("#" + id + " · " + executionText(project, t));
+        }
+        if (routed.kind === "mcp" && "result" in response && response.result) {
+          const t = response.result as Task;
+          return json ? JSON.stringify(t, null, 2) : safe("#" + id + " · " + mcpText(t.mcp));
+        }
+        return;
+      }
+    }
   }
   return yield* Effect.gen(function* () {
     const db = yield* Store;

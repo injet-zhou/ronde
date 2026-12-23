@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { agentCommand, agentEnvironment, executionEnvironment } from "../src/harness.ts";
 import { bwrapCommand, probeSandbox, resolveGitDirs } from "../src/sandbox.ts";
+import { bridgeTools, sandboxBridgeServer } from "../src/tool-bridge.ts";
+import { buildAgentInstructions } from "../src/agent.ts";
+import { load, locate } from "../src/config.ts";
 import { lab, ticket } from "./fixture.ts";
 
 test("bwrapCommand enforces unshared namespaces, clean env, worktree-only writes and read-only .git", (t) => {
@@ -82,9 +85,52 @@ test("Pi and OpenCode never receive host bash until agent tool calls run inside 
       const piCmd = agentCommand(pi, writable, [], flag);
       assert.equal(piCmd[piCmd.indexOf("--tools") + 1]!.includes("bash"), false);
       const ocCfg = JSON.parse(agentEnvironment(oc, writable, flag)!.OPENCODE_CONFIG_CONTENT!);
-      assert.equal(ocCfg.permissions.some((p: { action: string }) => p.action === "bash"), false);
+      assert.equal(
+        ocCfg.permissions.some((p: { action: string }) => p.action === "bash"),
+        false,
+      );
     }
   }
+});
+
+test("Pi/OpenCode implementer gets one sandboxed check bridge instead of host bash", async (t) => {
+  const f = lab(t, [], {
+    checks: [
+      { name: "setup", command: [process.execPath, "-e", "true"], kind: "setup" },
+      { name: "unit", command: [process.execPath, "-e", 'console.log("BRIDGE_OK")'] },
+      { name: "fail", command: [process.execPath, "-e", "process.exit(1)"] },
+    ],
+  });
+  const p = load(locate(f.repo));
+  const server = sandboxBridgeServer(p, true);
+  assert.ok(server);
+  assert.deepEqual(
+    server!.checks.map((c) => c.name),
+    ["unit", "fail"],
+    "setup commands are not exposed to the implement Worker",
+  );
+  assert.equal(server!.tools.length, 1);
+  const tools = bridgeTools(server!, f.repo, new AbortController().signal);
+  assert.equal(tools.list[0]!.name, "run_check");
+  assert.deepEqual(tools.list[0]!.inputSchema.properties.name.enum, ["unit", "fail"]);
+  const ok = await tools.call("run_check", { name: "unit" });
+  assert.equal(ok.isError, false);
+  assert.match(ok.content[0]!.text, /BRIDGE_OK/);
+  assert.match(ok.content[0]!.text, /check: unit/);
+  const bad = await tools.call("run_check", { name: "fail" });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0]!.text, /exit: 1/);
+  await assert.rejects(() => tools.call("run_check", { name: "rm -rf /" }));
+  await assert.rejects(() => tools.call("bash", {}));
+
+  const instructions = buildAgentInstructions(
+    { driver: "pi", command: ["pi"], model: null, sources: {} as never },
+    "implement",
+    "",
+    { hasServers: true, sandboxCheck: true },
+  );
+  assert.match(instructions, /run_check/);
+  assert.doesNotMatch(instructions, /host bash|host shell.*allowed/i);
 });
 
 test("doctor reports actual OS sandbox isolation level honestly", (t) => {

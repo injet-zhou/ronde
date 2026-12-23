@@ -30,7 +30,10 @@ test("merging an unrelated PR across 5 concurrent tasks keeps LLM review/verify 
   );
   const initial = JSON.parse(f.cli("run", "--json"));
   assert.equal(initial.length, 5);
-  assert.ok(initial.every((x: any) => x.status === "ready"), JSON.stringify(initial.map((x: any) => [x.issue.number, x.status, x.message])));
+  assert.ok(
+    initial.every((x: any) => x.status === "ready"),
+    JSON.stringify(initial.map((x: any) => [x.issue.number, x.status, x.message])),
+  );
   const reviewCountBefore = f.requests().filter((r) => r.stage === "review").length;
   const verifyCountBefore = f.requests().filter((r) => r.stage === "verify").length;
   assert.equal(reviewCountBefore, 5);
@@ -60,6 +63,49 @@ test("merging an unrelated PR across 5 concurrent tasks keeps LLM review/verify 
   assert.equal(f.requests().filter((r) => r.stage === "review").length, 5);
   assert.equal(f.requests().filter((r) => r.stage === "verify").length, 5);
   assert.equal(JSON.parse(f.cli("audit", "--json")).ok, true);
+});
+
+test("incremental base rebind keeps an existing ready PR out of draft during sync and revalidation", (t) => {
+  const f = lab(t, [ticket(1), ticket(2)], { checks: green, maxWorkers: 2 });
+  enableVerify(f);
+  f.setup(
+    `
+    if (stage === "assess") {
+      reply({ ...assessment, draft: { ...draft, scope: ["file-" + issue.number + ".txt"] } });
+    }
+    if (stage === "implement") {
+      writeFileSync("file-" + issue.number + ".txt", "change " + issue.number + "\\n");
+      reply({ summary: "wrote file-" + issue.number, gaps: [] });
+    }
+    ` +
+      review +
+      verification,
+  );
+  const initial = JSON.parse(f.cli("run", "--json"));
+  assert.ok(initial.every((x: any) => x.status === "ready"));
+  const first = initial.find((x: any) => x.issue.number === 1);
+  f.git("--git-dir", f.remote, "update-ref", "refs/heads/main", first.head, first.base);
+  writeFileSync(
+    join(f.forge, "pulls", "1.json"),
+    JSON.stringify({ ...first.pull, state: "merged", mergedAt: new Date().toISOString() }),
+  );
+  // A sync-only pass must not withdraw the ready PR into draft.
+  f.cli("sync");
+  const afterSync = JSON.parse(f.cli("show", "2", "--json"));
+  assert.equal(afterSync.status, "queued", afterSync.message);
+  assert.equal(afterSync.pull.draft, false, "sync withdraw converted ready PR to draft");
+  assert.equal(
+    JSON.parse(readFileSync(join(f.forge, "pulls", "2.json"), "utf8")).draft,
+    false,
+    "ready PR was withdrawn to draft before deterministic checks",
+  );
+  const final = JSON.parse(f.cli("run", "--json"));
+  const second = final.find((x: any) => x.issue.number === 2);
+  assert.equal(second.status, "ready", second.message);
+  assert.equal(second.pull.draft, false);
+  assert.equal(second.review.reboundFrom, first.base);
+  assert.equal(f.requests().filter((r) => r.stage === "review").length, 2);
+  assert.equal(f.requests().filter((r) => r.stage === "verify").length, 2);
 });
 
 test("merging an overlapping PR triggers full invalidation and LLM re-review", (t) => {
@@ -176,7 +222,11 @@ test("parallel verify runs publish, review and verify concurrently and cancels v
   assert.equal(task.status, "manual", task.message);
   assert.ok(task.pull, "publish lane should still have produced the draft PR");
   assert.ok(existsSync(reviewStarted) && existsSync(verifyStarted));
-  assert.equal(existsSync(verifyFinished), false, "verify should be cancelled early when review fails");
+  assert.equal(
+    existsSync(verifyFinished),
+    false,
+    "verify should be cancelled early when review fails",
+  );
   assert.ok(elapsed < 6000, "early cancellation took too long: " + elapsed + "ms");
   assert.ok(readFileSync(f.trace, "utf8").includes('"review"'));
 });
@@ -184,7 +234,14 @@ test("parallel verify runs publish, review and verify concurrently and cancels v
 test("risk tiering classifies low, standard and high deterministically and supports lowFastTrack", (t) => {
   assert.equal(
     classifyRisk(
-      { files: ["src/a.ts"], lines: 10, touchesProtected: false, touchesHighPath: false, visual: false, touchesTests: true },
+      {
+        files: ["src/a.ts"],
+        lines: 10,
+        touchesProtected: false,
+        touchesHighPath: false,
+        visual: false,
+        touchesTests: true,
+      },
       {},
     ),
     "low",
@@ -192,21 +249,42 @@ test("risk tiering classifies low, standard and high deterministically and suppo
   // Small code edits WITHOUT tests must NOT qualify as low risk.
   assert.equal(
     classifyRisk(
-      { files: ["src/auth.ts"], lines: 5, touchesProtected: false, touchesHighPath: false, visual: false, touchesTests: false },
+      {
+        files: ["src/auth.ts"],
+        lines: 5,
+        touchesProtected: false,
+        touchesHighPath: false,
+        visual: false,
+        touchesTests: false,
+      },
       {},
     ),
     "standard",
   );
   assert.equal(
     classifyRisk(
-      { files: ["src/a.ts", "src/b.ts", "src/c.ts"], lines: 80, touchesProtected: false, touchesHighPath: false, visual: false, touchesTests: false },
+      {
+        files: ["src/a.ts", "src/b.ts", "src/c.ts"],
+        lines: 80,
+        touchesProtected: false,
+        touchesHighPath: false,
+        visual: false,
+        touchesTests: false,
+      },
       {},
     ),
     "standard",
   );
   assert.equal(
     classifyRisk(
-      { files: ["test/a.test.ts"], lines: 5, touchesProtected: true, touchesHighPath: false, visual: false, touchesTests: true },
+      {
+        files: ["test/a.test.ts"],
+        lines: 5,
+        touchesProtected: true,
+        touchesHighPath: false,
+        visual: false,
+        touchesTests: true,
+      },
       {},
     ),
     "high",

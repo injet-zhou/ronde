@@ -1,13 +1,6 @@
 import { Effect } from "effect";
 import { discardStale } from "./jobs.ts";
-import {
-  deriveTaskState,
-  invalidate,
-  invalidateMaintenance,
-  transition,
-  type Task,
-  type Pull,
-} from "./model.ts";
+import { applyTaskTransition, deriveTaskState, type Task, type Pull } from "./model.ts";
 
 export const incomingHead = (t: Task, pr: Pull) => pr.head !== t.pull?.head && pr.head !== t.head;
 
@@ -43,51 +36,18 @@ export const reconcile = Effect.fn("reconcile")(function* (
         : undefined;
 
   if (event) {
-    const result = transition(deriveTaskState(t), event, { maxRepairs: 0 });
-    for (const fx of result.sideEffects) {
-      if (fx.type === "clear_auto_mcp_decision" && t.mcp?.mode === "auto") delete t.mcp.decision;
-      else if (fx.type === "clear_worker") delete t.worker;
-      else if (fx.type === "clear_direction_request") {
-        if (!fx.keepIfNotEdited) delete t.directionRequest;
-        else if (t.directionRequest) t.directionRequest.reassess = true;
-      } else if (fx.type === "clear_rule_feedback") delete t.ruleFeedback;
-      else if (fx.type === "clear_feedback" && t.feedback) {
-        delete t.feedback;
-        if (t.spec && t.phase !== "assess") t.phase = "check";
-      } else if (fx.type === "clear_rule_request") delete t.ruleRequest;
-      else if (fx.type === "invalidate_maintenance") invalidateMaintenance(t);
-      else if (fx.type === "remove_rule_tree" && (t.proposal || t.phase === "assess")) {
-        delete t.proposal;
-        delete t.ruleTree;
-        if (t.spec) queue(resume);
-      } else if (fx.type === "invalidate_artifacts") {
-        if (fx.keepReviewAndVerify) {
-          delete t.retest;
-          delete t.ci;
-          delete t.checks;
-        } else {
-          invalidate(t);
-          if (t.ruleRequest?.feedback) delete t.ruleRequest;
-        }
-      }
-    }
-    if (replan) {
-      delete t.assessment;
-      delete t.reframed;
-      delete t.spec;
-      delete t.preview;
-      t.phase = "assess";
-      queue(t);
-    } else if (changed) {
-      if (options?.incrementalClean && t.spec) {
-        if (options.newBase) t.base = options.newBase;
-        t.phase = "check";
-      } else if (t.spec && t.phase !== "implement") {
-        t.phase = "check";
-      }
-      if (resume.status === "ready" || resume.status === "pending") queue(resume);
-    }
-    t.state = result.nextState;
+    applyTaskTransition(
+      t,
+      event,
+      { maxRepairs: 0 },
+      {
+        replan,
+        edited,
+        incrementalClean: options?.incrementalClean,
+        newBase: options?.newBase,
+        resume,
+      },
+    );
   }
 
   if (stale) {

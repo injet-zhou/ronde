@@ -4,8 +4,9 @@ import { mkdirSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { secretNames, type McpServer } from "./mcp-policy.ts";
+import { secretNames } from "./mcp-policy.ts";
 import { lines, object, openTools, protocols } from "./mcp-transport.ts";
+import { bridgeTools, isBridgeServer, type ToolServer } from "./tool-bridge.ts";
 
 const relay = fileURLToPath(
   new URL(import.meta.url.endsWith(".ts") ? "./mcp-stdio.ts" : "./mcp-stdio.js", import.meta.url),
@@ -18,11 +19,13 @@ export type Call = {
   status: "ok" | "error" | "denied" | "interrupted";
 };
 export type SessionPolicy = {
-  mode: "manual" | "auto";
+  mode: "off" | "manual" | "auto";
   version: number;
   repair: number;
   authorized: readonly string[];
   authorization: string;
+  userHash?: string;
+  builtin?: readonly string[];
   servers: { name: string; tools: readonly string[] }[];
   hash: string;
 };
@@ -43,10 +46,12 @@ export function session(home: string, cwd: string) {
     socket.write(JSON.stringify(value) + "\n");
   }
 
-  async function open(server: McpServer, index: number, secrets: Record<string, string>) {
+  async function open(server: ToolServer, index: number, secrets: Record<string, string>) {
     const dir = join(home, "server-" + index);
     mkdirSync(dir, { mode: 0o700 });
-    const api = await openTools(server, cwd, dir, signal, secrets);
+    const api = isBridgeServer(server)
+      ? bridgeTools(server, cwd, signal)
+      : await openTools(server, cwd, dir, signal, secrets);
     if (signal.aborted) throw Error();
     const path =
       process.platform === "win32" ? "\\\\.\\pipe\\ronde-" + randomUUID() : join(home, "m" + index);
@@ -126,7 +131,7 @@ export function session(home: string, cwd: string) {
     clients,
     calls,
     token,
-    async start(servers: McpServer[], secrets: Record<string, string>) {
+    async start(servers: ToolServer[], secrets: Record<string, string>) {
       if (servers.flatMap(secretNames).some((name) => !secrets[name])) throw Error("MCP 凭据缺失");
       const timer = setTimeout(() => controller.abort(), 15000);
       try {

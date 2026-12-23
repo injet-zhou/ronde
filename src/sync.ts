@@ -28,6 +28,7 @@ import {
   type TaskStart,
   type Pull,
   type Snapshot,
+  preservedRebind,
 } from "./model.ts";
 import { RegisterChild } from "./process.ts";
 import { Store } from "./store.ts";
@@ -328,7 +329,13 @@ const observe = Effect.fn("observe")(function* (
       );
     }
   }
-  if (pr?.state === "open" && t.status !== "ready" && (!pr.draft || claimsReadiness(pr.body))) {
+  const keepReadyPull = incrementalClean && !pr?.draft && preservedRebind(t);
+  if (
+    pr?.state === "open" &&
+    t.status !== "ready" &&
+    !keepReadyPull &&
+    (!pr.draft || claimsReadiness(pr.body))
+  ) {
     if (changedSinceStart())
       yield* attempt(() => db.save(t, "撤销待合并状态", readFailure ? false : undefined));
     t.pull = yield* withdraw(t, pr);

@@ -4,6 +4,7 @@ import { problem } from "./errors.ts";
 import { digest } from "./files.ts";
 import type { Task } from "./model.ts";
 import type { Call, SessionPolicy } from "./mcp-session.ts";
+import { BRIDGE_SERVER_NAME, isBridgeServer, type ToolServer } from "./tool-bridge.ts";
 
 const identifier = S.String.check(S.isPattern(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/));
 const tool = S.String.check(S.isPattern(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/));
@@ -38,9 +39,10 @@ export type McpGrant = McpRequest & { policy?: string; decision?: McpDecision };
 export const disabled: McpGrant = { mode: "off", servers: [] };
 
 const normalized = (value: string) => value.replaceAll(/[^a-zA-Z0-9_]/g, "_").toLowerCase();
-export function secretNames(server: McpServer) {
+export function secretNames(server: ToolServer) {
   if ("url" in server) return server.bearerTokenEnv ? [server.bearerTokenEnv] : [];
-  return Object.values(server.env ?? {});
+  if ("env" in server) return Object.values(server.env ?? {});
+  return [];
 }
 export function validateCatalog(servers: readonly McpServer[]) {
   const names = new Set<string>();
@@ -50,7 +52,7 @@ export function validateCatalog(servers: readonly McpServer[]) {
     const id = normalized(server.name);
     if (
       names.has(id) ||
-      ["off", "auto", "constructor", "prototype"].includes(id) ||
+      ["off", "auto", "constructor", "prototype", BRIDGE_SERVER_NAME].includes(id) ||
       id.includes("__")
     )
       throw problem("MCP 服务器名称重复、冲突或为保留字");
@@ -191,8 +193,10 @@ export function setGrant(t: Task, next: McpGrant) {
   t.mcp = next;
 }
 
-export function publicServer({ name, description, tools }: McpServer) {
-  return { name, description, tools };
+export function publicServer(
+  server: Pick<ToolServer, "name" | "tools"> & { description?: string },
+) {
+  return { name: server.name, description: server.description, tools: server.tools };
 }
 export function approvedServers(p: Project, grant: McpGrant, decision?: McpDecision) {
   if (grant.mode === "off") return [];
@@ -215,19 +219,24 @@ export function workerServers(p: Project, t: Task) {
   return approvedServers(p, grant, grant.mode === "auto" ? grant.decision : undefined);
 }
 
-export function sessionPolicy(t: Task, servers: McpServer[]): SessionPolicy | undefined {
+export function sessionPolicy(t: Task, servers: ToolServer[]): SessionPolicy | undefined {
   if (!servers.length) return;
   const grant = t.mcp;
-  if (!grant?.policy || grant.mode === "off" || t.phase !== "implement")
+  const user = servers.filter((server) => !isBridgeServer(server));
+  const builtin = servers.filter(isBridgeServer).map((server) => server.name);
+  if (user.length && (!grant?.policy || grant.mode === "off" || t.phase !== "implement"))
     throw problem("MCP 授权缺失");
+  if (t.phase !== "implement") throw problem("MCP 授权缺失");
   return {
     version: t.version,
     repair: t.repairs + (t.feedback ? 1 : 0),
-    mode: grant.mode,
-    authorized: grant.servers,
-    authorization: grant.policy,
+    mode: user.length ? grant!.mode : (grant?.mode ?? "off"),
+    authorized: user.length ? grant!.servers : [],
+    authorization: grant?.policy ?? "",
+    userHash: digest(user),
     hash: digest(servers),
     servers: servers.map(({ name, tools }) => ({ name, tools })),
+    ...(builtin.length ? { builtin } : {}),
   };
 }
 
@@ -247,19 +256,29 @@ export function validCalls(policy: SessionPolicy, calls: unknown): calls is Call
   try {
     const observed = S.decodeUnknownSync(callsSchema)(calls, { onExcessProperty: "error" });
     const names = new Set(policy.authorized);
+    const builtinList = policy.builtin ?? [];
+    const builtin = new Set(builtinList);
     const allowed = new Map(policy.servers.map((s) => [s.name, s.tools]));
     if (
       !allowed.size ||
       allowed.size !== policy.servers.length ||
       names.size !== policy.authorized.length ||
-      !policy.servers.every((server) => names.has(server.name))
+      builtin.size !== builtinList.length ||
+      !policy.servers.every(
+        (server) =>
+          names.has(server.name) !== builtin.has(server.name) &&
+          (names.has(server.name) || builtin.has(server.name)),
+      )
     )
       return false;
+    const userAllowed = [...allowed.keys()].filter((name) => !builtin.has(name));
     if (
       policy.mode === "manual" &&
-      (policy.authorization !== policy.hash || names.size !== allowed.size)
+      (policy.authorization !== (policy.userHash ?? policy.hash) ||
+        names.size !== userAllowed.length)
     )
       return false;
+    if (policy.mode === "off" && (names.size || builtin.size !== allowed.size)) return false;
     return observed.every(
       (c) =>
         allowed.has(c.server) &&

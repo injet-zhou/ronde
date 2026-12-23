@@ -19,6 +19,7 @@ import {
   invalidate,
   type RuleProposal,
   type Task,
+  failed,
 } from "./model.ts";
 import { maintenanceSchema, requirements } from "./protocol.ts";
 import { committedFile, skill } from "./skills.ts";
@@ -95,6 +96,11 @@ const previousRules = Effect.fn("rules.previous")(function* (t: Task, paths: str
       previous.candidate,
       t.base!,
     ).pipe(
+      // Older Git lacks --merge-base; the explicit merge base is normally the
+      // branches' common ancestor, so retry with its default merge-base.
+      Effect.catch(() =>
+        git(t.worktree, "merge-tree", "--write-tree", previous.candidate, t.base!),
+      ),
       Effect.map((tree) =>
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) ? tree : previous.candidate,
       ),
@@ -330,19 +336,32 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
     key: yield* fingerprint(p, t, candidate),
   };
   const invariants = yield* verifyRuleInvariants(p, t.base!, candidate, paths, t.worktree);
+  if (invariants.newAssertionsUnfalsified.length) {
+    // A new test that also passes on the base implementation proves nothing
+    // about the change. Bounce it straight back to the Worker for stronger
+    // assertions instead of turning a weak test into a human approval item.
+    const note =
+      "新增/修改的测试在旧基线实现上未复现失败，请补强断言使其能证伪本次改动: " +
+      invariants.newAssertionsUnfalsified.join("、");
+    t.ruleFeedback = { reason: note, summary: result.summary, changes: result.changes };
+    delete t.proposal;
+    delete t.ruleTree;
+    yield* removeCandidate(p, dir, candidate);
+    t.repairs += 1;
+    if (t.repairs >= p.maxRepairs) {
+      failed(p, t, { stage: "maintain", summary: note });
+      yield* attempt(() => db.save(t, t.message + " · " + note));
+      return;
+    }
+    t.phase = "maintain";
+    yield* attempt(() => db.save(t, "新断言未反证失败，已自动打回 Worker 补强测试 · " + evidence));
+    return;
+  }
   const reasons = approvalReasons(proposal, sections, invariants);
   if (invariants.environmentMissing.length) {
     reasons.push(
       "临时验证目录缺少依赖，未能自动复核旧断言: " + invariants.environmentMissing.join("；"),
     );
-  }
-  const falsificationNote = invariants.newAssertionsUnfalsified.length
-    ? "新增/修改的测试在旧基线实现上未复现失败（可能未覆盖本次变更）: " +
-      invariants.newAssertionsUnfalsified.join("、")
-    : "";
-  if (falsificationNote) {
-    proposal.falsificationWarning = falsificationNote;
-    if (!reasons.includes(falsificationNote)) reasons.push(falsificationNote);
   }
   if (reasons.length) {
     proposal.approvalReasons = reasons;
@@ -373,14 +392,15 @@ const propose = Effect.fn("rules.propose")(function* (p: Project, t: Task) {
     }
   }
   t.proposal = proposal;
-  yield* attempt(() =>
-    db.save(t, "验证规则已核对 · " + patch + (falsificationNote ? "\n[反证提示] " + falsificationNote : "")),
-  );
+  yield* attempt(() => db.save(t, "验证规则已核对 · " + patch));
 });
 
 export const maintain = Effect.fn("maintain")(function* (p: Project, t: Task) {
   const db = yield* Store;
-  if (!t.proposal) yield* propose(p, t);
+  if (!t.proposal) {
+    yield* propose(p, t);
+    if (!t.proposal) return;
+  }
   const proposal = t.proposal!;
   if (!current(t, proposal)) return yield* problem("验证规则候选版本已失效");
   if (proposal.approval && !proposal.approvedAt) {

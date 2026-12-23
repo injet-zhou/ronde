@@ -259,7 +259,7 @@ test("evidence mode renders pre-merge rule approval banner in PR body", (t) => {
   assert.match(task.pull.body, /既有测试在 HEAD 实现上失败/);
 });
 
-test("unfalsified new test that still passes on base is blocked for approval instead of silently passing", (t) => {
+test("unfalsified new test is bounced back to Worker for stronger assertions instead of human approval", (t) => {
   const f = lab(t, [ticket(8)], {
     checks: [{ name: "unit", command: [process.execPath, "--test", "app.test.mjs"] }],
     verificationPaths: ["app.test.mjs"],
@@ -304,6 +304,69 @@ test("unfalsified new test that still passes on base is blocked for approval ins
       verification,
   );
   const [task] = JSON.parse(f.cli("run", "--json"));
-  assert.equal(task.status, "decision", task.message);
+  assert.equal(task.status, "manual", task.message);
   assert.match(task.message, /未复现失败/);
+  const maintainRequests = f.requests().filter((r) => r.stage === "maintain");
+  assert.equal(maintainRequests.length, 2, "weak test should trigger an automatic maintain rework");
+  assert.match(maintainRequests[1]!.ruleFeedback?.reason ?? "", /未复现失败/);
+  const history = JSON.parse(f.cli("history", "8", "--json"));
+  assert.ok(history.some((e: { detail: string }) => /自动打回 Worker 补强测试/.test(e.detail)));
+});
+
+test("a bounced unfalsified test is strengthened by Worker and reaches ready with zero decisions", (t) => {
+  const f = lab(t, [ticket(9)], {
+    checks: [{ name: "unit", command: [process.execPath, "--test", "app.test.mjs"] }],
+    verificationPaths: ["app.test.mjs"],
+  });
+  writeFileSync(join(f.repo, "app.mjs"), "export const val = () => 1;\n");
+  writeFileSync(
+    join(f.repo, "app.test.mjs"),
+    [
+      'import { strict as assert } from "node:assert";',
+      'import { test } from "node:test";',
+      'import { val } from "./app.mjs";',
+      'test("base contract", () => { assert.equal(val(), 1); });',
+    ].join("\n") + "\n",
+  );
+  f.git("add", ".");
+  f.git("commit", "-qm", "seed");
+  f.git("push", "-q", "origin", "main");
+  enableVerify(f);
+  f.setup(
+    `
+    if (stage === "implement") {
+      writeFileSync("app.mjs", "export const val = () => 1;\\nexport const extra = () => 42;\\n");
+      reply({ summary: "added extra", needsRuleUpdate: true, gaps: [] });
+    }
+    if (stage === "maintain") {
+      if (!request.ruleFeedback) {
+        writeFileSync("app.test.mjs", [
+          'import { strict as assert } from "node:assert";',
+          'import { test } from "node:test";',
+          'import { val } from "./app.mjs";',
+          'test("base contract", () => { assert.equal(val(), 1); });',
+          'test("tautology", () => { assert.equal(1 + 1, 2); });',
+        ].join("\\n") + "\\n");
+      } else {
+        writeFileSync("app.test.mjs", [
+          'import { strict as assert } from "node:assert";',
+          'import { test } from "node:test";',
+          'import { val, extra } from "./app.mjs";',
+          'test("base contract", () => { assert.equal(val(), 1); });',
+          'test("extra", () => { assert.equal(extra(), 42); });',
+        ].join("\\n") + "\\n");
+      }
+      reply({
+        summary: "added extra coverage",
+        gaps: [],
+        changes: [{ path: "app.test.mjs", requirementIds: ["A1"], description: "extra", relaxes: false }],
+      });
+    }
+    ` +
+      review +
+      verification,
+  );
+  const [task] = JSON.parse(f.cli("run", "--json"));
+  assert.equal(task.status, "ready", task.message);
+  assert.equal(task.proposal, undefined);
 });

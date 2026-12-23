@@ -42,32 +42,32 @@ flowchart TD
 
 ## 实现分工
 
-| 文件                                                                             | 职责                                                                |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `src/repositories.ts`、`hub.ts`、`global.ts`、`worker-pool.ts`                   | 本机登记、仓库连接、跨仓库汇总、调度与名额分配                      |
-| `assets/ui/global.html`、`global.js`、`global.css`                               | 全局工作台、目标选择、调度确认与仓库切换                            |
-| `src/mcp-policy.ts`、`driver-settings.ts`                                        | 配置、按任务授权与主协调 Agent 的决定、执行器临时配置               |
-| `src/mcp-session.ts`、`mcp-transport.ts`、`mcp-stdio.ts`                         | 隔离的 MCP 会话、上游握手、工具校验、转发与调用记录                 |
-| `src/cli.ts`、`args.ts`、`output.ts`、`presentation.ts`                          | 命令、进程信号、终端和 JSON 输出                                    |
-| `src/ui.ts`、`ui-data.ts`、`ui-actions.ts`                                       | 本机 HTTP 服务、只读队列和详情、受限的管理操作                      |
-| `assets/ui/workspace.js`、`queue.js`、`inspector.js`、`markdown.js`、`dialogs.js`、`monitor.js` | 单仓库工作台、执行阶段、决策、运行概览和复盘                        |
-| `src/engine.ts`、`daemon.ts`                                                     | Effect 并发任务、单写入 Unix Socket 控制面、进程内事件总线与优雅退出 |
-| `src/model.ts`、`state-machine.ts`                                               | 任务模型、`TaskState` 投影与 `reconcile` 事件转换（`IssueEdited`/`DependenciesChanged`/`BaseChanged`） |
-| `src/store.ts`                                                                   | Schema v2 冷热分离 SQLite（`tasks` 热表 + 缓存读取与脏写回的 `task_specs`/`task_runs`/`task_artifacts`） |
-| `src/forge.ts`、`hosting.ts`、`remote-snapshot.ts`                               | Forge 服务、本机演示、站点与仓库标识、远端依赖和合并状态            |
-| `src/github.ts`、`gitlab*.ts`                                                    | GitHub GraphQL 和 REST、GitLab REST v4 的 Issue、草稿、流水线和 Job |
-| `src/sync.ts`、`reconcile.ts`、`base-invalidation.ts`、`dependencies.ts`         | 识别输入变化、增量基线失效（`git merge-tree`）、阻塞链与过期撤销    |
-| `src/git.ts`、`index-files.ts`                                                   | 核对远端、维护工作目录、同步基线、提交和保护远端引用                |
-| `src/agent.ts`、`harness.ts`、`sandbox.ts`、`protocol.ts`、`usage.ts`            | 驱动路由、`bwrap` 隔离沙箱、受限命令闭环、严格解码与逐轮用量        |
-| `src/file-tools.ts`、`pi-paths.ts`、`opencode-paths/`                            | 两种 CLI 的文件权限检查                                             |
-| `src/jobs.ts`、`runner.ts`、`process.ts`                                         | 语义幂等键 `runKey`、IPC 启动握手、PID 监管、超时与原子 `exit.json` |
-| `src/planning.ts`、`sources.ts`、`samples.ts`、`skills.ts`                       | 三类任务分流、Skill 解析、版本和人工决定                            |
-| `src/work.ts`、`review.ts`、`parallel-verify.ts`、`risk.ts`                      | 实现与修复记忆、风险分层、并行审查与验收（缺陷早停取消）            |
-| `src/maintenance.ts`、`rules.ts`、`invariants.ts`、`conflict-scheduler.ts`       | 规则候选、旧断言不变性/新断言反证检验、冲突感知任务调度             |
-| `src/publish.ts`、`ci.ts`、`withdraw.ts`、`report.ts`                            | 草稿 PR 或 MR、证据区块、就绪条件与远端回读                         |
-| `src/changes.ts`、`evidence.ts`、`audit.ts`、`files.ts`                          | 核对工作目录内容、证据摘要与原子写入                                |
-| `src/html.ts`、`reader.ts`、`assets/`                                            | 生成同页样例和离线工作队列                                          |
-| `src/metrics.ts`                                                                 | 耗时、Token、人工投入和回归汇总                                     |
+| 文件                                                                                            | 职责                                                                                                                              |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `src/repositories.ts`、`hub.ts`、`global.ts`、`worker-pool.ts`                                  | 本机登记、仓库连接、跨仓库汇总、调度与名额分配                                                                                    |
+| `assets/ui/global.html`、`global.js`、`global.css`                                              | 全局工作台、目标选择、调度确认与仓库切换                                                                                          |
+| `src/mcp-policy.ts`、`driver-settings.ts`                                                       | 配置、按任务授权与主协调 Agent 的决定、执行器临时配置                                                                             |
+| `src/mcp-session.ts`、`mcp-transport.ts`、`mcp-stdio.ts`                                        | 隔离的 MCP 会话、上游握手、工具校验、转发与调用记录                                                                               |
+| `src/cli.ts`、`args.ts`、`output.ts`、`presentation.ts`                                         | 命令、进程信号、终端和 JSON 输出                                                                                                  |
+| `src/ui.ts`、`ui-data.ts`、`ui-actions.ts`                                                      | 本机 HTTP 服务、只读队列和详情、受限的管理操作                                                                                    |
+| `assets/ui/workspace.js`、`queue.js`、`inspector.js`、`markdown.js`、`dialogs.js`、`monitor.js` | 单仓库工作台、执行阶段、决策、运行概览和复盘                                                                                      |
+| `src/engine.ts`、`daemon.ts`                                                                    | Effect 并发任务、单写入 Unix Socket 控制面、进程内事件总线与优雅退出                                                              |
+| `src/model.ts`、`state-machine.ts`                                                              | 任务模型、必需 `TaskState` 代数状态与统一事件转换应用（`applyTaskTransition`；`IssueEdited`/`DependenciesChanged`/`BaseChanged`） |
+| `src/store.ts`                                                                                  | Schema v2 冷热分离 SQLite（`tasks` 热表 + 缓存读取与脏写回的 `task_specs`/`task_runs`/`task_artifacts`）                          |
+| `src/forge.ts`、`hosting.ts`、`remote-snapshot.ts`                                              | Forge 服务、本机演示、站点与仓库标识、远端依赖和合并状态                                                                          |
+| `src/github.ts`、`gitlab*.ts`                                                                   | GitHub GraphQL 和 REST、GitLab REST v4 的 Issue、草稿、流水线和 Job                                                               |
+| `src/sync.ts`、`reconcile.ts`、`base-invalidation.ts`、`dependencies.ts`                        | 识别输入变化、增量基线失效（`git merge-tree`）、阻塞链与过期撤销                                                                  |
+| `src/git.ts`、`index-files.ts`                                                                  | 核对远端、维护工作目录、同步基线、提交和保护远端引用                                                                              |
+| `src/agent.ts`、`harness.ts`、`sandbox.ts`、`protocol.ts`、`usage.ts`                           | 驱动路由、`bwrap` 隔离沙箱、受限命令闭环、严格解码与逐轮用量                                                                      |
+| `src/file-tools.ts`、`pi-paths.ts`、`opencode-paths/`                                           | 两种 CLI 的文件权限检查                                                                                                           |
+| `src/jobs.ts`、`runner.ts`、`process.ts`                                                        | 语义幂等键 `runKey`、IPC 启动握手、PID 监管、超时与原子 `exit.json`                                                               |
+| `src/planning.ts`、`sources.ts`、`samples.ts`、`skills.ts`                                      | 三类任务分流、Skill 解析、版本和人工决定                                                                                          |
+| `src/work.ts`、`review.ts`、`parallel-verify.ts`、`risk.ts`                                     | 实现与修复记忆、风险分层、并行审查与验收（缺陷早停取消）                                                                          |
+| `src/maintenance.ts`、`rules.ts`、`invariants.ts`、`conflict-scheduler.ts`                      | 规则候选、旧断言不变性/新断言反证检验、冲突感知任务调度                                                                           |
+| `src/publish.ts`、`ci.ts`、`withdraw.ts`、`report.ts`                                           | 草稿 PR 或 MR、证据区块、就绪条件与远端回读                                                                                       |
+| `src/changes.ts`、`evidence.ts`、`audit.ts`、`files.ts`                                         | 核对工作目录内容、证据摘要与原子写入                                                                                              |
+| `src/html.ts`、`reader.ts`、`assets/`                                                           | 生成同页样例和离线工作队列                                                                                                        |
+| `src/metrics.ts`                                                                                | 耗时、Token、人工投入和回归汇总                                                                                                   |
 
 `Context.Service` 与 `Layer` 提供按仓库构建的服务。`Effect.acquireRelease` 约束数据库寿命，`Effect.acquireUseRelease` 包围领取到释放的过程。`Effect.forEach` 管理并发，`FiberSet` 让持续轮询能在长任务运行时接收其他 Issue。`Queue.dropping(1)` 合并本机 Worker 的状态变更通知。独立的 Effect Fiber 在刷新时读取最新进度，让本地报告更新与远端查询频率相互独立。进程启动和取消通过 `Effect.callback` 包装。环境与协议错误以带类型的 `Problem` 传播。Agent 报告和配置使用 Effect Schema 解码。
 
@@ -96,11 +96,11 @@ flowchart TD
 ## 持久化不变量
 
 1. SQLite 直接采用 Schema v2（`PRAGMA user_version = 2`），不兼容旧版表结构。`tasks` 表仅保存热调度列（`repo`、`number`、`revision`、`state_kind`、`status`、`phase`、`intent_mode`、`version`、`base`、`head`、`branch`、`pull_*`、`has_spec` 等）与紧凑的 `state_json`；大体积冷数据（含 `attempts`）拆入 `task_specs`、`task_runs` 与 `task_artifacts`。`hydrateTaskRow` 使用 `WeakMap` 缓存预编译语句，`persistCold` 按 revision+摘要脏写回，`claimNext` 仅读热列与批量 `scope`。
-2. `leases` 区分状态核对和 Worker 领取。调度器通过 `conflict-scheduler.ts` 结合 `spec.scope` 与 `integration_order` 真实 `git merge-tree` 冲突避让重叠任务。`run --watch` 持有 `daemon.lock` 硬锁拒绝双开并托管 `daemon.sock` 控制面（供 `ronde daemon status|stop` 使用）；单次 CLI 与工作台仍经 SQLite WAL + `leases` 事务锁跨进程仲裁。
+2. `leases` 区分状态核对和 Worker 领取。调度器通过 `conflict-scheduler.ts` 结合 `spec.scope` 与 `integration_order` 真实 `git merge-tree` 冲突避让重叠任务。`run --watch` / `run --global --watch` 持有 `daemon.lock` 硬锁拒绝双开并托管 `daemon.sock` 控制面：除 `daemon status|stop` 外，`pause`/`retry`/`choose`/`answer`/`revise`/`depend`/`approve`/`reject`/`record`/`sync`/`run` 等 mutation 与 Web 工作台操作在 Daemon 运行时经 Socket 路由到唯一写入者，共享同一个全局 `WorkerPool`；未启动 Daemon 时单次命令直接内嵌执行并仍由 SQLite WAL + `leases` 仲裁。
 3. 每次 Agent 或检查运行生成语义幂等键 `runKey = hash(repo, issue, stage, version, base, head, repair, driver, model)`，登记监督进程 PID 并完成 IPC `"start"` 握手后启动命令。完整退出记录通过原子重命名写入 `exit.json`。恢复时校验 `runKey`、`exit.json` 和输出文件摘要，不再对 `job.json`/`input`/`schema.json` 做逐字节重放对比。
 4. 检查、审查、验收及未配置 Skill/低风险快速通道的跳过记录均绑定 `(version, base, head)`。基线前进时，`base-invalidation.ts` 先核对 `git merge-base --is-ancestor`（拒绝重写基线），再在临时对象目录执行 `git merge-tree --write-tree` 并检查路径交集；无冲突且无语义交集时保留 LLM `review`/`verification`（记录 `reboundFrom` / `reboundFromHead`），暂撤就绪态并仅重跑确定性 `checks`（`strictBaseRevalidation: true` 可切回全量重审）。
-5. 沙箱模块 `src/sandbox.ts` 在 Linux 上默认使用 `/usr/bin/bwrap` 隔离 `checks` 命令（独立网络/IPC 命名空间、仅挂载当前 Worktree 可写、屏蔽敏感路径与环境变量）。不可用环境显式降级为 `env-only` 并在 `doctor` 中报告。由于 Agent CLI 需联网访问模型 API 且 `runner.ts` 当前仅包裹 `checks`，Pi/OpenCode 严格保持仅文件工具（不开放宿主机 `bash`）。
-6. `src/invariants.ts` 在临时分离 Worktree 中只读链接主 Worktree 的 `node_modules`（缺失依赖时降级为 `environmentMissing`，不误报旧断言失败），执行旧断言不变性与新断言反证检验（仅针对被 `checks` 实际执行的测试文件）。旧断言通过且新测试能复现失败即自动放行；新测试未在 `base` 复现失败或存在风险改动时进入审批，`ruleApprovalMode: "evidence"` 在 PR 正文显著渲染合并前人工确认告警。
+5. 沙箱模块 `src/sandbox.ts` 在 Linux 上默认使用 `/usr/bin/bwrap` 隔离全部受控命令（独立网络/IPC 命名空间、仅挂载当前 Worktree 可写、屏蔽敏感路径与环境变量）。不可用环境显式降级为 `env-only` 并在 `doctor` 中报告。由于 Agent CLI 需联网访问模型 API，它们自身在沙箱外运行；Pi/OpenCode 在 `implement` 阶段获得由 `src/tool-bridge.ts` 提供的唯一受控 MCP 工具 `run_check`，只能选择仓库已配置的检查名称，其子进程由 `runner.ts` 在同一 `bwrap` 沙箱内执行，始终不开放宿主机 `bash`。
+6. `src/invariants.ts` 在临时分离 Worktree 中只读链接主 Worktree 的 `node_modules`（缺失依赖时降级为 `environmentMissing`，不误报旧断言失败），执行旧断言不变性与新断言反证检验（仅针对被 `checks` 实际执行的测试文件）。旧断言通过且新测试能复现失败即自动放行；新测试未在 `base` 复现失败时不进入人工审批，而是自动带着 `ruleFeedback` 打回 Worker 补强断言（受 `maxRepairs` 约束）；仅在既有断言在 HEAD 上失败或存在无法自动核对的风险改动时进入审批，`ruleApprovalMode: "evidence"` 在 PR 正文显著渲染合并前人工确认告警。
 7. 发布前检查完整的草稿身份，使用已有编号或同库来源分支与正文标识找回 PR 或 MR。`parallelVerify`（默认开启）先完成 `publish`（触发远端 CI 与草稿持久化，并复核实时 Issue/标签），再复用 `jobs.ts` 的 `spawnSupervised` 与 `deadline(p, t)` 并行运行 `review` 与 `verify`，任一 lane 发现已证实缺陷即通过 `AbortSignal` 提前取消另一在途会话（且始终记录已完成 `verify` 的 Token 用量）。Ronde 从不调用合并接口。
 8. `reports/overview.html` 是只读快照，`sync_state` 独立记录上次成功同步时间。修复循环记录 `check`/`review`/`verify`/`ci` 的 `AttemptRecord`（存入冷表 `task_artifacts`），通过 `structuredExcerpt()` 保留头部报错、失败用例与尾部摘要，并在连续相同失败或 A-B-A 震荡时回退到通过检查数最多且最新的干净检查点（或 `base`）。
 
@@ -127,28 +127,28 @@ npm run test:mcp -- --package
 
 在限制进程间管道的环境中，可使用 `node --test --test-isolation=none test/*.test.ts` 在单个测试运行器中执行。测试仍会启动真实的 Ronde、Git 和 Agent 替身进程。
 
-| 公开行为                                                                   | 主要测试                                           |
-| -------------------------------------------------------------------------- | -------------------------------------------------- |
-| 本机工作台、会话边界、任务详情、决策与跨标签页更新                         | `test/ui.test.ts`、`test/integration/workbench.ts` |
-| 盲测反馈保存与导出、CLI 工作台启动与退出                                   | `test/integration/ui.ts`                           |
-| 大队列筛选、滚动、定位和概览分批加载                                       | `test/stress/workspace.ts`                         |
-| 运行中更改配置、排队任务与旧审批的处理                                     | `test/configuration.test.ts`                       |
-| 初始化、配置诊断、帮助、日志、离线演示                                     | `test/cli.test.ts`                                 |
-| 明确任务、只调用 sharpen、两次细化、候选页面、调整意见、人工回答和历史版本 | `test/planning.test.ts`                            |
-| 标签选择、前置 PR、合错分支、循环、缺失和人工依赖                          | `test/dependencies.test.ts`                        |
-| A 与 C 并发、B 等待最新基线、修复预算、证据、规则维护、撤回过期结论、统计  | `test/workflow.test.ts`                            |
-| 双进程争用、存活 Worker、提交后中断、目录丢失、轮询和中断恢复              | `test/recovery.test.ts`                            |
-| GitLab 站点、子组、原生依赖、MR 归属、流水线提交和 Job                     | `test/gitlab.test.ts`                              |
-| Pi、OpenCode 事件、阶段覆盖、用量缺口和策略变更                            | `test/harness.test.ts`、`test/recovery.test.ts`    |
-| GitHub 查询 Schema、分页、远端检查、创建 PR 时中断、同一 PR 的更新         | `test/github.test.ts`                              |
-| Codex 参数、独立进程、输出文件、Schema 和 JSONL 用量                       | `test/codex.test.ts`                               |
-| 新提交、远端修改、环境与策略变化、工作目录漂移                             | `test/drift.test.ts`、`test/index-files.test.ts`   |
-| 缺失记录、证据篡改、Issue 清单和版本修订                                   | `test/evidence.test.ts`                            |
-| 离线复核检查、规则提案、归档记录、任务绑定及文件完整性                     | `test/audit.test.ts`                               |
-| 规则维护、审批、驳回、恢复与越界修改                                       | `test/maintenance.test.ts`                         |
+| 公开行为                                                                   | 主要测试                                             |
+| -------------------------------------------------------------------------- | ---------------------------------------------------- |
+| 本机工作台、会话边界、任务详情、决策与跨标签页更新                         | `test/ui.test.ts`、`test/integration/workbench.ts`   |
+| 盲测反馈保存与导出、CLI 工作台启动与退出                                   | `test/integration/ui.ts`                             |
+| 大队列筛选、滚动、定位和概览分批加载                                       | `test/stress/workspace.ts`                           |
+| 运行中更改配置、排队任务与旧审批的处理                                     | `test/configuration.test.ts`                         |
+| 初始化、配置诊断、帮助、日志、离线演示                                     | `test/cli.test.ts`                                   |
+| 明确任务、只调用 sharpen、两次细化、候选页面、调整意见、人工回答和历史版本 | `test/planning.test.ts`                              |
+| 标签选择、前置 PR、合错分支、循环、缺失和人工依赖                          | `test/dependencies.test.ts`                          |
+| A 与 C 并发、B 等待最新基线、修复预算、证据、规则维护、撤回过期结论、统计  | `test/workflow.test.ts`                              |
+| 双进程争用、存活 Worker、提交后中断、目录丢失、轮询和中断恢复              | `test/recovery.test.ts`                              |
+| GitLab 站点、子组、原生依赖、MR 归属、流水线提交和 Job                     | `test/gitlab.test.ts`                                |
+| Pi、OpenCode 事件、阶段覆盖、用量缺口和策略变更                            | `test/harness.test.ts`、`test/recovery.test.ts`      |
+| GitHub 查询 Schema、分页、远端检查、创建 PR 时中断、同一 PR 的更新         | `test/github.test.ts`                                |
+| Codex 参数、独立进程、输出文件、Schema 和 JSONL 用量                       | `test/codex.test.ts`                                 |
+| 新提交、远端修改、环境与策略变化、工作目录漂移                             | `test/drift.test.ts`、`test/index-files.test.ts`     |
+| 缺失记录、证据篡改、Issue 清单和版本修订                                   | `test/evidence.test.ts`                              |
+| 离线复核检查、规则提案、归档记录、任务绑定及文件完整性                     | `test/audit.test.ts`                                 |
+| 规则维护、审批、驳回、恢复与越界修改                                       | `test/maintenance.test.ts`                           |
 | 验收失败、矛盾报告、环境缺口与修复预算                                     | `test/verdicts.test.ts`、`test/continuation.test.ts` |
-| 离线报告、敏感内容、活动队列与统计刷新                                     | `test/report.test.ts`                              |
-| 已合并任务的配对对照、负节省率、用量缺失与零分母                           | `test/metrics.test.ts`                             |
+| 离线报告、敏感内容、活动队列与统计刷新                                     | `test/report.test.ts`                                |
+| 已合并任务的配对对照、负节省率、用量缺失与零分母                           | `test/metrics.test.ts`                               |
 
 套件用临时真实仓库、裸远端、Git Worktree 和持久化 SQLite。基础套件中的 GitHub CLI 与模型使用独立进程替身，GraphQL 查询由 `@octokit/graphql-schema` 校验。测试能复现命令行和状态机行为，无法验证具体账号权限、线上模型判断质量或某个仓库的 CI 策略。首次接入时请用一条小 Issue 检查这些条件。
 

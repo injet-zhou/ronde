@@ -16,6 +16,8 @@ import {
   type CiItem,
   type Pull,
   type Task,
+  preservedRebind,
+  verified,
 } from "./model.ts";
 import { fresh, liveContext } from "./sync.ts";
 import { blockers, dependencies } from "./dependencies.ts";
@@ -32,6 +34,12 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
   const stopped = () => db.stopped(t);
   let existing = yield* forge.find(t);
   if (yield* attempt(stopped)) return;
+  const keepReady =
+    !!existing &&
+    !existing.draft &&
+    preservedRebind(t) &&
+    current(t, t.checks) &&
+    t.checks?.status === "passed";
   if (
     t.pendingCreate &&
     (!existing ||
@@ -47,7 +55,7 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
       return yield* problem(`原 ${pullLabel(p)} 状态或目标分支已变化`);
     if (existing.head !== t.pull?.head && existing.head !== t.head)
       return yield* problem(`${pullLabel(p)} 分支在检查后已变化，请先同步并核对远端提交`);
-    if (!existing.draft) existing = yield* forge.draft(existing, true);
+    if (!existing.draft && !keepReady) existing = yield* forge.draft(existing, true);
   }
   if (yield* attempt(stopped)) return;
   yield* push(p, t, existing?.head, stopped);
@@ -60,20 +68,44 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
       updated.head !== t.head ||
       updated.state !== "open" ||
       updated.base !== p.base ||
-      !updated.draft
+      updated.draft !== existing.draft
     )
-      return yield* problem(`推送后原草稿 ${pullLabel(p)} 的状态已变化`);
+      return yield* problem(`推送后原 ${pullLabel(p)} 的状态已变化`);
     existing = updated;
   }
   yield* attempt(p.assertConfig);
   if (yield* attempt(stopped)) return;
-  const body = yield* attempt(() => pullBody(t, existing?.body));
+  const body = yield* attempt(() => pullBody(t, existing?.body, keepReady));
   if (!existing && autonomous(p)) {
     t.pendingCreate = { ...binding(t), branch: t.branch };
     yield* attempt(() => db.save(t, "已记录草稿创建意图"));
   }
   if (yield* attempt(() => db.stopped(t))) return;
   t.pull = yield* forge.publish(t, body, existing);
+  if (keepReady && !t.pull.draft) {
+    // Incremental base rebind: keep the ready PR out of draft, update its
+    // evidence in place and return it to ready after deterministic checks.
+    if (
+      t.pull.state !== "open" ||
+      t.pull.head !== t.head ||
+      t.pull.branch !== t.branch ||
+      t.pull.base !== p.base ||
+      !sameEvidence(t.issue.number, body, t.pull.body)
+    )
+      return yield* problem(`远端 ${pullLabel(p)} 与本次检查的提交不一致`);
+    yield* audit(t);
+    t.status = "ready";
+    t.message = "待人工合并";
+    yield* attempt(() =>
+      db.save(
+        t,
+        t.verification?.status === "skipped"
+          ? "基线已前进且无冲突，保留审查与验收结论，待人工合并"
+          : "基线已前进且无冲突，保留审查结论并更新就绪证据",
+      ),
+    );
+    return;
+  }
   if (
     t.pull.state !== "open" ||
     !t.pull.draft ||
@@ -84,9 +116,7 @@ export const publish = Effect.fn("publish")(function* (p: Project, t: Task) {
     return yield* problem(`远端 ${pullLabel(p)} 与本次检查的提交不一致`);
   delete t.pendingCreate;
   const reviewValid = current(t, t.review) && t.review?.status === "passed";
-  const verifyValid =
-    current(t, t.verification) &&
-    (t.verification?.status === "passed" || t.verification?.status === "skipped");
+  const verifyValid = verified(t);
   t.phase = reviewValid ? (verifyValid ? "gate" : "verify") : "review";
   yield* attempt(() => db.save(t, `草稿 ${pullLabel(p)} ` + t.pull!.url));
 });
@@ -162,7 +192,8 @@ export const gate = Effect.fn("gate")(function* (p: Project, t: Task) {
   if (!(yield* fresh(p, t))) return;
   if (yield* attempt(() => db.stopped(t))) return;
   const pr = t.pull;
-  if (!pr.draft || pr.head !== t.head) return yield* problem("待发布的草稿已变化");
+  if ((!pr.draft && !preservedRebind(t)) || pr.head !== t.head)
+    return yield* problem("待发布的草稿已变化");
   const blocked = yield* attempt(() => evaluateChecks(p, t, items));
   if (blocked) return yield* attempt(() => db.save(t, blocked));
   yield* audit(t);

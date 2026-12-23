@@ -98,7 +98,7 @@ function renderBlock(t: Task, ready: boolean, start: string, end: string, width:
             " · " +
             line(c.description),
         );
-      if (t.maintenance.approvalReasons?.length || t.maintenance.falsificationWarning) {
+      if (t.maintenance.approvalReasons?.length) {
         header.push(
           "",
           "> **⚠️ 需合并前人工确认的验证规则变更**" +
@@ -108,12 +108,6 @@ function renderBlock(t: Task, ready: boolean, start: string, end: string, width:
         );
         for (const reason of t.maintenance.approvalReasons ?? []) {
           header.push("> - " + line(reason));
-        }
-        if (
-          t.maintenance.falsificationWarning &&
-          !t.maintenance.approvalReasons?.includes(t.maintenance.falsificationWarning)
-        ) {
-          header.push("> - " + line(t.maintenance.falsificationWarning));
         }
       }
       if (t.maintenance.approvedAt && t.maintenance.approvalMode !== "evidence")

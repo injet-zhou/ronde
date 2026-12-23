@@ -16,19 +16,13 @@ import { agentStage } from "./execution.ts";
 import { executablePath, executionEnvironment } from "./harness.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem, type Problem } from "./errors.ts";
-import {
-  checksum,
-  digest,
-  jsonText,
-  readText,
-  writeJson,
-  writePrivate,
-} from "./files.ts";
+import { checksum, digest, jsonText, readText, writeJson, writePrivate } from "./files.ts";
 import { abandonPending, autonomous, setIntent, type Task } from "./model.ts";
 import { runProcess } from "./process.ts";
 import { StepControl } from "./step-control.ts";
 import type { Job } from "./runner.ts";
-import { secretNames, validCalls, type McpServer } from "./mcp-policy.ts";
+import { secretNames, validCalls } from "./mcp-policy.ts";
+import type { ToolServer } from "./tool-bridge.ts";
 import { isDeepStrictEqual } from "node:util";
 import { recordUsage } from "./usage.ts";
 import { deadline } from "./coordination.ts";
@@ -250,7 +244,7 @@ export const execute = Effect.fn("jobs.execute")(function* (
   }: {
     schema?: unknown;
     checkName?: string;
-    servers?: McpServer[];
+    servers?: ToolServer[];
   },
 ) {
   const db = yield* Store;

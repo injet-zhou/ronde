@@ -76,8 +76,24 @@ export const verifyIndex = Effect.fn("git.verifyIndex")(function* (cwd: string) 
       cwd,
       input: absent.map((e) => e.name + "\0").join(""),
     }).pipe(
-      Effect.mapError(() =>
-        problem("无法核对稀疏检出范围，请检查 git sparse-checkout check-rules"),
+      // Git < 2.40 lacks check-rules; cone mode returns the included top-level
+      // paths, which is enough to distinguish omitted paths from deletions.
+      Effect.catch(() =>
+        Effect.gen(function* () {
+          const cone = yield* checked(
+            ["git", "config", "--bool", "--default=false", "core.sparseCheckoutCone"],
+            { cwd },
+          );
+          if (cone !== "true") {
+            return yield* problem("无法核对稀疏检出范围，请检查 git sparse-checkout check-rules");
+          }
+          const listed = yield* checked(["git", "sparse-checkout", "list"], { cwd });
+          const dirs = listed.split(/\r?\n/).filter(Boolean);
+          const atRisk = absent.filter((entry) =>
+            dirs.some((dir) => entry.name === dir || entry.name.startsWith(dir + "/")),
+          );
+          return atRisk.map((entry) => entry.name + "\0").join("");
+        }),
       ),
     );
     if (expected) {

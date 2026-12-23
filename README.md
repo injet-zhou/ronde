@@ -183,12 +183,12 @@ ronde run --watch
 
 ### v2 核心架构与可选项
 
-- **Daemon 控制面**：`run --watch`（及 `--global --watch`）持有 `daemon.lock` 硬锁拒绝双开，并托管本地 Unix Socket 控制面（`daemon.sock`），可用 `ronde daemon status` / `ronde daemon stop` 管理。单次 CLI 命令与工作台仍经 SQLite WAL + `leases` 跨进程仲裁。
-- **执行沙箱 (`sandbox`)**：支持 `"auto" | "bwrap" | "off"`（默认 `"auto"`）。Linux 上可用时使用 `/usr/bin/bwrap` 隔离 `checks` 命令；不可用时降级为 `env-only` 并由 `ronde doctor` 显式报告。Pi/OpenCode 会话本身保持仅文件工具（不开放宿主机 `bash`）。
+- **Daemon 控制面**：`run --watch`（及 `--global --watch`）持有 `daemon.lock` 硬锁拒绝双开，并托管本地 Unix Socket 控制面（`daemon.sock`），可用 `ronde daemon status` / `ronde daemon stop` 管理。Daemon 运行时，常规 CLI mutation（`sync`/`run`/`pause`/`retry`/`choose`/`answer` 等）与工作台操作经 Socket 路由到唯一写入者并共享同一个全局 `WorkerPool`；未启动时单次命令直接内嵌执行。
+- **执行沙箱 (`sandbox`)**：支持 `"auto" | "bwrap" | "off"`（默认 `"auto"`）。Linux 上可用时使用 `/usr/bin/bwrap` 隔离 `checks` 以及 Pi/OpenCode `implement` 阶段唯一受控 MCP 工具 `run_check`（只接受已配置的检查名称，无网络、`.git` 只读）；不可用时降级为 `env-only` 并由 `ronde doctor` 显式报告。Pi/OpenCode 始终不开放宿主机 `bash`。
 - **增量基线失效 (`strictBaseRevalidation`)**：默认 `false`。上游推进时通过临时对象目录 `git merge-tree` 与路径交集判定，无冲突且无交集时保留 LLM 审查与验收并重跑确定性 `checks`（期间暂撤就绪态直至检查通过）；高敏感仓库可设为 `true` 切回全量重审。
 - **并行验证 (`parallelVerify`)**：默认 `true`。在草稿推送与标签复核后并行运行只读 `review` 与 `verify`（任一发现缺陷即通过 `AbortSignal` 提前取消另一在途会话）。
 - **风险分层 (`riskPolicy`)**：支持 `{ lowMaxFiles, lowMaxLines, highPaths, lowFastTrack }`；`lowFastTrack: true` 时仅含测试或纯文档的小改动跳过独立验收会话。
-- **规则审批模式 (`ruleApprovalMode`)**：支持 `"gate"`（默认）或 `"evidence"`。被 `checks` 实际执行的受保护测试通过旧断言不变性且新测试能复现失败时自动放行；`"evidence"` 模式会在 PR 正文显著渲染需合并前人工确认的规则变更告警。
+- **规则审批模式 (`ruleApprovalMode`)**：支持 `"gate"`（默认）或 `"evidence"`。被 `checks` 实际执行的受保护测试通过旧断言不变性且新测试能复现失败时自动放行；新测试未在旧基线复现失败会自动打回 Worker 补强断言；`"evidence"` 模式会在 PR 正文显著渲染需合并前人工确认的规则变更告警。
 - **Schema v2**：SQLite `PRAGMA user_version = 2`（冷热分离表 `tasks` / `task_specs` / `task_runs` / `task_artifacts`），不兼容旧版数据库。
 
 ### 为不同阶段选择执行器

@@ -67,7 +67,12 @@ export type CheckItem = {
 };
 export type CheckReport = Binding & { status: Verdict; items: CheckItem[] };
 export type VerificationReport = Binding &
-  Verification & { dir: string; evidence: Manifest; reboundFrom?: string; reboundFromHead?: string };
+  Verification & {
+    dir: string;
+    evidence: Manifest;
+    reboundFrom?: string;
+    reboundFromHead?: string;
+  };
 // Only the scheduler can skip acceptance. The agent's verdict schema stays strict.
 type VerificationSkip = Binding & {
   status: "skipped";
@@ -99,7 +104,6 @@ export type RuleProposal = Binding &
     approval?: string;
     approvalMode?: "gate" | "evidence";
     approvalReasons?: readonly string[];
-    falsificationWarning?: string;
     approvedAt?: string;
   };
 
@@ -132,15 +136,17 @@ export type AgentRun = {
   counterexample?: Binding & { input: string; evidence: Manifest };
 };
 
-import type {
-  AttemptRecord,
-  BlockedKind,
-  TaskState,
-  TaskStateKind,
-  TransitionPolicy,
-  TaskEvent,
-  DomainEvent,
-  SideEffect,
+import {
+  transition,
+  type AttemptRecord,
+  type BlockedKind,
+  type TaskState,
+  type TaskStateKind,
+  type TransitionPolicy,
+  type TaskEvent,
+  type DomainEvent,
+  type SideEffect,
+  type TransitionResult,
 } from "./state-machine.ts";
 export type {
   AttemptRecord,
@@ -151,12 +157,13 @@ export type {
   TaskEvent,
   DomainEvent,
   SideEffect,
+  TransitionResult,
 };
-export { transition } from "./state-machine.ts";
+export { transition };
 
 export interface Task {
-  // Explicit algebraic state machine representation (derived and persisted in Schema v2).
-  state?: TaskState;
+  // Canonical algebraic state machine representation.
+  state: TaskState;
   // Attempt ledger for structured repair memory (Phase 6).
   attempts?: AttemptRecord[];
   // Risk tier determined from deterministic change metrics (Phase 5).
@@ -341,8 +348,14 @@ export function deriveTaskState(t: Task): TaskState {
       specVersion: t.version,
       base: t.base ?? "",
       head: t.head ?? "",
+      checks: t.checks,
+      review: t.review,
+      verify: t.verification,
+      ci: t.ci,
       pull: t.pull,
       pendingCreate: t.pendingCreate,
+      proposal: t.proposal,
+      maintenance: t.maintenance,
       ruleRequest: t.ruleRequest,
       feedback: t.feedback,
     };
@@ -370,7 +383,7 @@ export function deriveTaskState(t: Task): TaskState {
 
 export function newTask(p: Project, issue: Issue, mcp: McpGrant = disabled): Task {
   const now = new Date().toISOString();
-  const task: Task = {
+  const task = {
     issue,
     original: issue,
     mcp,
@@ -388,7 +401,7 @@ export function newTask(p: Project, issue: Issue, mcp: McpGrant = disabled): Tas
     message: "",
     createdAt: now,
     updatedAt: now,
-  };
+  } as unknown as Task;
   task.state = deriveTaskState(task);
   return task;
 }
@@ -422,6 +435,24 @@ export function reviewed(t: Task) {
   return current(t, t.review) && t.review?.status === "passed";
 }
 
+export function verified(t: Task) {
+  return (
+    current(t, t.verification) &&
+    (t.verification?.status === "passed" || t.verification?.status === "skipped")
+  );
+}
+
+// An incrementally rebound task keeps its prior review/verify verdicts while
+// deterministic checks re-run on the new base. Its ready PR must not be
+// withdrawn into draft and promoted again.
+export function preservedRebind(t: Task) {
+  return (
+    reviewed(t) &&
+    verified(t) &&
+    (t.review?.reboundFrom !== undefined || t.verification?.reboundFrom !== undefined)
+  );
+}
+
 // Remote CI and environment failures can be retried on the same commit.
 // Only a confirmed review/acceptance defect calls for a local correction.
 export function manualDefect(t: Task) {
@@ -453,6 +484,87 @@ export function invalidate(t: Task) {
   delete t.review;
   delete t.verification;
 }
+export type TransitionContext = {
+  replan?: boolean;
+  edited?: boolean;
+  incrementalClean?: boolean;
+  newBase?: string;
+  resume?: Pick<Task, "status" | "message">;
+};
+
+function applySideEffects(
+  t: Task,
+  effects: readonly SideEffect[],
+  resume: Pick<Task, "status" | "message">,
+) {
+  for (const fx of effects) {
+    if (fx.type === "clear_auto_mcp_decision" && t.mcp?.mode === "auto") delete t.mcp.decision;
+    else if (fx.type === "clear_worker") delete t.worker;
+    else if (fx.type === "clear_direction_request") {
+      if (!fx.keepIfNotEdited) delete t.directionRequest;
+      else if (t.directionRequest) t.directionRequest.reassess = true;
+    } else if (fx.type === "clear_rule_feedback") delete t.ruleFeedback;
+    else if (fx.type === "clear_feedback" && t.feedback) {
+      delete t.feedback;
+      if (t.spec && t.phase !== "assess") t.phase = "check";
+    } else if (fx.type === "clear_rule_request") delete t.ruleRequest;
+    else if (fx.type === "invalidate_maintenance") invalidateMaintenance(t);
+    else if (fx.type === "remove_rule_tree" && (t.proposal || t.phase === "assess")) {
+      delete t.proposal;
+      delete t.ruleTree;
+      if (t.spec) {
+        resume.status = "queued";
+        resume.message = "";
+      }
+    } else if (fx.type === "invalidate_artifacts") {
+      if (fx.keepReviewAndVerify) {
+        delete t.retest;
+        delete t.ci;
+        delete t.checks;
+      } else {
+        invalidate(t);
+        if (t.ruleRequest?.feedback) delete t.ruleRequest;
+      }
+    }
+  }
+}
+
+// Apply the pure algebraic transition and its explicit side effects to the
+// persisted Task projection. Reconcile stays responsible only for async stale
+// receipt disposal; no ad-hoc field deletions live there anymore.
+export function applyTaskTransition(
+  t: Task,
+  event: TaskEvent,
+  policy: TransitionPolicy,
+  context: TransitionContext = {},
+): TransitionResult {
+  const result = transition(t.state ?? deriveTaskState(t), event, policy);
+  const resume = context.resume ?? t;
+  applySideEffects(t, result.sideEffects, resume);
+  if (event.type === "IssueEdited" || event.type === "DependenciesChanged") {
+    delete t.assessment;
+    delete t.reframed;
+    delete t.spec;
+    delete t.preview;
+    t.phase = "assess";
+    t.status = "queued";
+    t.message = "";
+  } else if (event.type === "BaseChanged") {
+    if (context.incrementalClean && t.spec) {
+      if (context.newBase) t.base = context.newBase;
+      t.phase = "check";
+    } else if (t.spec && t.phase !== "implement") {
+      t.phase = "check";
+    }
+    if (resume.status === "ready" || resume.status === "pending") {
+      resume.status = "queued";
+      resume.message = "";
+    }
+  }
+  t.state = result.nextState;
+  return result;
+}
+
 export function failed(p: Project, t: Task, feedback: Feedback) {
   t.feedback = feedback;
   if (t.repairs >= p.maxRepairs) {
@@ -460,9 +572,11 @@ export function failed(p: Project, t: Task, feedback: Feedback) {
     t.message =
       (p.maxRepairs ? "已用完 " + t.repairs + " 轮自动修复。" : "已停用自动修复。") +
       feedback.summary;
+    t.state = deriveTaskState(t);
     return;
   }
   t.phase = "implement";
   t.message = "";
   invalidate(t);
+  t.state = deriveTaskState(t);
 }

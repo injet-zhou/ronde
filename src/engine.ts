@@ -1,10 +1,14 @@
 import { existsSync } from "node:fs";
 import { mismatch } from "./evidence.ts";
-import { maintain, needsMaintenance, removeCandidate } from "./maintenance.ts";
+import { decideRules, maintain, needsMaintenance, removeCandidate } from "./maintenance.ts";
 import { gate, publish } from "./publish.ts";
 import { review, skipUnconfiguredVerification, verify } from "./review.ts";
-import { Duration, Effect, FiberSet, Queue } from "effect";
-import { plan } from "./planning.ts";
+import { Duration, Effect, FiberSet, Layer, Queue } from "effect";
+import { answer, choose, plan, revise } from "./planning.ts";
+import { Forge } from "./forge.ts";
+import { record } from "./metrics.ts";
+import { parseMcp } from "./mcp-policy.ts";
+import type { DaemonCommand, DaemonHandle } from "./daemon.ts";
 import type { Project } from "./config.ts";
 import { attempt, problem, type Problem } from "./errors.ts";
 import {
@@ -27,11 +31,11 @@ import {
 } from "./model.ts";
 import { Store } from "./store.ts";
 import { RegisterChild } from "./process.ts";
-import { refreshClaim, sync } from "./sync.ts";
+import { depend, refreshClaim, sync } from "./sync.ts";
 import { checks, implement } from "./work.ts";
 import { DispatchControl, type WorkerPool } from "./worker-pool.ts";
 import { checkIntegrationOrder } from "./integration-order.ts";
-import { startDaemon, type DaemonHandle } from "./daemon.ts";
+import { startDaemon } from "./daemon.ts";
 import { assessBaseAdvance } from "./base-invalidation.ts";
 import { parallelVerify } from "./parallel-verify.ts";
 
@@ -405,6 +409,98 @@ export function pollRepository(
   });
 }
 
+export const executeDaemonCommand = Effect.fn("daemon.command")(function* (
+  p: Project,
+  command: DaemonCommand,
+  slots?: WorkerPool,
+  stop = new AbortController().signal,
+) {
+  switch (command.kind) {
+    case "pause": {
+      const db = yield* Store;
+      yield* attempt(() => db.pause(command.issue, command.revision));
+      return;
+    }
+    case "sync":
+      return yield* sync(p, command.start);
+    case "run":
+      return yield* run(p, command.planOnly, stop, slots, command.start);
+    case "retry":
+      return yield* retry(p, command.issue, command.addedMinutes, command.revision);
+    case "choose":
+      return yield* choose(
+        command.issue,
+        command.index,
+        command.version,
+        command.addedMinutes,
+        command.revision,
+      );
+    case "answer":
+      return yield* answer(
+        p,
+        command.issue,
+        command.answers,
+        command.version,
+        command.question,
+        command.addedMinutes,
+        command.revision,
+      );
+    case "revise":
+      return yield* revise(
+        command.issue,
+        command.reason,
+        command.version,
+        command.addedMinutes,
+        command.revision,
+      );
+    case "depend":
+      return yield* depend(
+        p,
+        command.issue,
+        command.on,
+        command.remove,
+        command.version,
+        command.addedMinutes,
+        command.revision,
+      );
+    case "approve":
+    case "reject":
+      return yield* decideRules(
+        p,
+        command.issue,
+        command.token,
+        command.kind === "reject" ? command.reason : undefined,
+        command.addedMinutes,
+        command.revision,
+      );
+    case "record":
+      return yield* record(command.issue, command.options, command.addedMinutes);
+    case "agent": {
+      const db = yield* Store;
+      return yield* attempt(() =>
+        db.configureAgent(command.issue, command.change, command.revision),
+      );
+    }
+    case "mcp": {
+      const db = yield* Store;
+      const request = command.request ?? (command.value ? parseMcp(command.value) : undefined);
+      if (!request) return yield* problem("缺少 MCP 配置");
+      return yield* attempt(() => db.configureMcp(command.issue, request, command.revision));
+    }
+    case "global":
+      return yield* problem("该 Daemon 仅管理单个仓库，全局指令请发送给全局 Daemon");
+  }
+});
+
+function daemonExecutor(p: Project, slots?: WorkerPool, stop?: AbortSignal) {
+  return (command: DaemonCommand) =>
+    Effect.runPromise(
+      executeDaemonCommand(p, command, slots, stop).pipe(
+        Effect.provide(Layer.merge(Store.layer(p), Forge.layer(p))),
+      ),
+    );
+}
+
 export const run = Effect.fn("run")(function* (
   p: Project,
   planOnly: boolean,
@@ -467,7 +563,7 @@ export const watch = Effect.fn("watch")(function* (
         startDaemon(p.data, {
           active: () => db.activeWorkerCount(),
           limit: () => p.maxWorkers,
-          pause: (issue, revision) => db.pause(issue, revision),
+          command: daemonExecutor(p, slots, stop),
           stop: () => daemonStop.abort("daemon-stop"),
         }),
       catch: (e) => problem(e instanceof Error ? e.message : String(e)),

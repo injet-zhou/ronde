@@ -13,11 +13,90 @@ import { join } from "node:path";
 import { digestText } from "./files.ts";
 import { alive, birth } from "./pids.ts";
 import { problem } from "./errors.ts";
+import type { ExecutionChange } from "./execution.ts";
+import type { TaskStart } from "./model.ts";
+
+export type DaemonCommand =
+  | { kind: "pause"; issue: number; revision?: string }
+  | { kind: "sync"; start?: TaskStart }
+  | { kind: "run"; planOnly: boolean; start?: TaskStart }
+  | { kind: "retry"; issue: number; addedMinutes?: number; revision?: string }
+  | {
+      kind: "choose";
+      issue: number;
+      index: number;
+      version?: string;
+      addedMinutes?: number;
+      revision?: string;
+    }
+  | {
+      kind: "answer";
+      issue: number;
+      answers: string[];
+      version?: string;
+      question?: string;
+      addedMinutes?: number;
+      revision?: string;
+    }
+  | {
+      kind: "revise";
+      issue: number;
+      reason: string;
+      version?: string;
+      addedMinutes?: number;
+      revision?: string;
+    }
+  | {
+      kind: "depend";
+      issue: number;
+      on: number;
+      remove: boolean;
+      version?: string;
+      addedMinutes?: number;
+      revision?: string;
+    }
+  | {
+      kind: "approve" | "reject";
+      issue: number;
+      token: string;
+      reason?: string;
+      addedMinutes?: number;
+      revision?: string;
+    }
+  | {
+      kind: "record";
+      issue: number;
+      options: {
+        revision?: string;
+        minutes?: string;
+        baseline?: string;
+        regression?: string;
+        note?: string;
+      };
+      addedMinutes?: number;
+    }
+  | { kind: "agent"; issue: number; change: ExecutionChange; revision?: string }
+  | {
+      kind: "mcp";
+      issue: number;
+      value?: string;
+      request?: import("./mcp-policy.ts").McpRequest;
+      revision?: string;
+    }
+  | {
+      kind: "global";
+      action: "sync" | "run" | "plan";
+      planOnly: boolean;
+      json?: boolean;
+      report?: boolean;
+      active?: boolean;
+    };
 
 export type DaemonRequest =
   | { op: "ping" }
   | { op: "status" }
   | { op: "pause"; issue: number; revision?: string }
+  | { op: "command"; command: DaemonCommand }
   | { op: "stop" };
 
 export type DaemonResponse =
@@ -31,6 +110,7 @@ export type DaemonResponse =
     }
   | { ok: true; stopped: true }
   | { ok: true; paused: number }
+  | { ok: true; result?: unknown }
   | { ok: false; error: string };
 
 export type DaemonPaths = {
@@ -115,6 +195,7 @@ export type DaemonHandlers = {
   active: () => number;
   limit: () => number;
   pause?: (issue: number, revision?: string) => void;
+  command?: (command: DaemonCommand) => Promise<unknown>;
   stop: () => void;
 };
 
@@ -124,7 +205,10 @@ export type DaemonHandle = {
   close: () => Promise<void>;
 };
 
-export async function startDaemon(dataDir: string, handlers: DaemonHandlers): Promise<DaemonHandle> {
+export async function startDaemon(
+  dataDir: string,
+  handlers: DaemonHandlers,
+): Promise<DaemonHandle> {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const paths = daemonPaths(dataDir);
   const releaseLock = acquireDaemonLock(paths.lockPath, paths.socketPath);
@@ -161,9 +245,27 @@ export async function startDaemon(dataDir: string, handlers: DaemonHandlers): Pr
             heartbeatAt,
           });
         } else if (req.op === "pause") {
+          if (handlers.command) {
+            void handlers
+              .command({ kind: "pause", issue: req.issue, revision: req.revision })
+              .then(() => reply({ ok: true, paused: req.issue }))
+              .catch((error) =>
+                reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+              );
+            return;
+          }
           if (!handlers.pause) return reply({ ok: false, error: "当前 Daemon 不支持单任务暂停" });
           handlers.pause(req.issue, req.revision);
           reply({ ok: true, paused: req.issue });
+        } else if (req.op === "command") {
+          if (!handlers.command) return reply({ ok: false, error: "当前 Daemon 不支持命令路由" });
+          void handlers
+            .command(req.command)
+            .then((result) => reply({ ok: true, ...(result === undefined ? {} : { result }) }))
+            .catch((error) =>
+              reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+            );
+          return;
         } else if (req.op === "stop") {
           reply({ ok: true, stopped: true });
           handlers.stop();
@@ -212,6 +314,11 @@ export async function startDaemon(dataDir: string, handlers: DaemonHandlers): Pr
   };
 }
 
+export function daemonAvailable(dataDir: string) {
+  const { socketPath } = daemonPaths(dataDir);
+  return process.platform === "win32" || existsSync(socketPath);
+}
+
 export function sendDaemon(
   dataDir: string,
   request: DaemonRequest,
@@ -230,7 +337,7 @@ export function sendDaemon(
       socket.destroy();
       resolve(value);
     };
-    const timer = setTimeout(() => done(undefined), timeoutMs);
+    const timer = timeoutMs > 0 ? setTimeout(() => done(undefined), timeoutMs) : undefined;
     socket.setEncoding("utf8");
     socket.on("connect", () => socket.write(JSON.stringify(request) + "\n"));
     socket.on("data", (chunk: string) => {

@@ -8,7 +8,7 @@ import { safe } from "./presentation.ts";
 import { reportWriter } from "./reader.ts";
 import { Store } from "./store.ts";
 import { WorkerPool } from "./worker-pool.ts";
-import { startDaemon } from "./daemon.ts";
+import { startDaemon, type DaemonCommand } from "./daemon.ts";
 import { watch as watchDir } from "node:fs";
 import { dirname } from "node:path";
 
@@ -59,27 +59,41 @@ export const globalRun = Effect.fn("globalRun")(function* (
   const publish = snapshotWriter(process.stdout);
   const snapshot = () => summary(registry.mounts, slots, options);
   let dirty = true;
-  const execute = (entry: Connection) => {
+  const execute = (
+    entry: Connection,
+    override?: {
+      command?: string;
+      plan?: boolean;
+      active?: boolean;
+      report?: boolean;
+      watch?: boolean;
+    },
+  ) => {
     const p = entry.connection?.project;
     if (!p) return Effect.void;
-    const signal = options.watch
+    const watchMode = override?.watch ?? options.watch;
+    const signal = watchMode
       ? AbortSignal.any([stop, (entry.retire = new AbortController()).signal])
       : stop;
+    const effectiveCommand = override?.command ?? command;
+    const planOnly = override?.plan ?? !!options.plan;
+    const active = override?.active ?? options.active;
+    const wantReport = override?.report ?? options.report;
     const processRepo = Effect.gen(function* () {
       const store = yield* Store;
-      const reports = reportWriter(p, store, options.active);
+      const reports = reportWriter(p, store, active);
       const render = attempt(() => {
         dirty = true;
-        if (options.report) {
+        if (wantReport) {
           const report = reports.refresh();
           if (report) entry.report = report.url;
         }
       });
-      if (options.watch) {
+      if (watchMode) {
         return yield* Effect.scoped(
           watch(
             p,
-            !!options.plan,
+            planOnly,
             signal,
             render,
             (message) => {
@@ -94,9 +108,9 @@ export const globalRun = Effect.fn("globalRun")(function* (
         );
       }
       const job =
-        command === "sync"
+        effectiveCommand === "sync"
           ? Effect.asVoid(pollRepository(p, stop, slots))
-          : run(p, !!options.plan, stop, slots);
+          : run(p, planOnly, stop, slots);
       yield* job.pipe(Effect.tapError(() => render.pipe(Effect.ignore)));
       yield* render;
     });
@@ -121,6 +135,35 @@ export const globalRun = Effect.fn("globalRun")(function* (
               active: () => slots.active,
               limit: () => slots.limit,
               stop: () => daemonStop.abort("daemon-stop"),
+              command: async (daemonCommand: DaemonCommand) => {
+                if (daemonCommand.kind !== "global") throw Error("全局 Daemon 仅接受全局调度指令");
+                await Effect.runPromise(attempt(registry.reload));
+                const entries = [...registry.mounts.values()].filter((entry) => !!entry.connection);
+                if (
+                  daemonCommand.action === "sync" ||
+                  daemonCommand.action === "run" ||
+                  daemonCommand.action === "plan"
+                ) {
+                  await Effect.runPromise(
+                    Effect.forEach(
+                      entries,
+                      (entry) =>
+                        execute(entry, {
+                          command: daemonCommand.action === "sync" ? "sync" : "run",
+                          plan: daemonCommand.planOnly,
+                          active: daemonCommand.active,
+                          report: daemonCommand.report,
+                          watch: false,
+                        }),
+                      { concurrency: "unbounded", discard: true },
+                    ),
+                  );
+                }
+                const result = snapshot();
+                if (result.repositories.some((r) => r.error)) process.exitCode = 1;
+                if (daemonCommand.json) return JSON.stringify(result);
+                return display(result);
+              },
             }),
           catch: (e) => problem(e instanceof Error ? e.message : String(e)),
         });
@@ -168,7 +211,10 @@ export const globalRun = Effect.fn("globalRun")(function* (
     const entries = yield* attempt(registry.reload);
     if (command !== "status") {
       if (!registry.mounts.size) return yield* problem("没有登记仓库，请先执行 ronde repos add ID");
-      yield* Effect.forEach(entries ?? [], execute, { concurrency: "unbounded", discard: true });
+      yield* Effect.forEach(entries ?? [], (entry) => execute(entry), {
+        concurrency: "unbounded",
+        discard: true,
+      });
     }
   }
   const result = snapshot();
